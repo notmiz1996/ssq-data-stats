@@ -3,16 +3,65 @@
 from __future__ import annotations
 
 import re
+from typing import Any, Callable
 
 from django.contrib import messages
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_http_methods
 
 from .models import BLUE_MAX, BLUE_MIN, MIN_ISSUE, RED_MAX, RED_MIN, Draw
+from .picker import (
+    COVER_MAX_POOL,
+    COVER_MIN_POOL,
+    DANTUO_MAX_DAN,
+    DUPLEX_MAX_REDS,
+    MAX_TICKETS,
+    METHOD_COVER4,
+    METHOD_COVER5,
+    METHOD_DANTUO,
+    METHOD_DUPLEX,
+    METHOD_LABELS,
+    METHOD_RANDOM,
+    PRICE_PER_TICKET,
+    RANDOM_MAX_REDS,
+    PickError,
+    generate_cover,
+    generate_dantuo,
+    generate_duplex,
+    generate_random,
+)
 from .services import SyncError, sync_draws
 
 MAX_RED_PICKS = 6
 ISSUE_PATTERN = re.compile(r"^[0-9]{7}$")
+
+AUTO_METHOD_OPTIONS = [
+    {
+        "value": METHOD_RANDOM,
+        "label": METHOD_LABELS[METHOD_RANDOM],
+        "help": "指定 0–6 个红球与 0–16 个蓝球，输入注数后随机生成；每注都包含全部指定红球。",
+    },
+    {
+        "value": METHOD_DANTUO,
+        "label": METHOD_LABELS[METHOD_DANTUO],
+        "help": "1–5 个红胆、红拖补足 6 个，生成全部红球组合；蓝球标准完整展开。",
+    },
+    {
+        "value": METHOD_DUPLEX,
+        "label": METHOD_LABELS[METHOD_DUPLEX],
+        "help": "6–20 个红球、0–16 个蓝球，至少一个维度超过单式；生成全部 6 红组合。",
+    },
+    {
+        "value": METHOD_COVER4,
+        "label": METHOD_LABELS[METHOD_COVER4],
+        "help": "红球池 7–15 个，保证任意 6 个开奖红球至少有一注命中 4 个红球。",
+    },
+    {
+        "value": METHOD_COVER5,
+        "label": METHOD_LABELS[METHOD_COVER5],
+        "help": "红球池 7–15 个，保证任意 6 个开奖红球至少有一注命中 5 个红球。",
+    },
+]
 
 RED_MODE_ALL = "all"
 RED_MODE_ADJACENT = "adjacent"
@@ -247,3 +296,311 @@ def refresh(request):
             f"最新 {report.latest_issue or '—'}。",
         )
     return redirect("lottery:index")
+
+
+# ---------------------------------------------------------------------------
+# 自动选号
+# ---------------------------------------------------------------------------
+
+
+def _parse_auto_picks(
+    raw_values: list[str],
+    label: str,
+    minimum: int,
+    maximum: int,
+    max_count: int | None = None,
+) -> list[int]:
+    """解析自动选号的多值参数；重复号码视为非法输入并明确提示。"""
+    picks: list[int] = []
+    seen: set[int] = set()
+    for raw_value in raw_values:
+        for token in str(raw_value).replace("，", ",").split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if not (token.isascii() and token.isdigit()):
+                raise PickError(f"{label}格式错误：“{_brief(token)}”不是数字。")
+            try:
+                number = int(token)
+            except ValueError as exc:
+                raise PickError(
+                    f"{label}格式错误：“{_brief(token)}”不是有效数字。"
+                ) from exc
+            if number in seen:
+                raise PickError(
+                    f"{label}号码重复：{number:02d}，请勿重复选择。"
+                )
+            if not minimum <= number <= maximum:
+                raise PickError(
+                    f"{label}号码超出范围：{_brief(token)}"
+                    f"（应为 {minimum:02d}–{maximum:02d}）。"
+                )
+            seen.add(number)
+            picks.append(number)
+    if max_count is not None and len(picks) > max_count:
+        raise PickError(
+            f"{label}最多选择 {max_count} 个，当前选择了 {len(picks)} 个。"
+        )
+    return sorted(picks)
+
+
+def _parse_auto_count(
+    raw_value: str | None,
+    label: str,
+    minimum: int,
+    maximum: int,
+) -> int:
+    token = str(raw_value or "").strip()
+    if not token:
+        raise PickError(f"请输入{label}。")
+    if not (token.isascii() and token.isdigit()):
+        raise PickError(
+            f"{label}格式错误：“{_brief(token)}”应为 {minimum}–{maximum} 的整数。"
+        )
+    try:
+        value = int(token)
+    except ValueError as exc:
+        raise PickError(
+            f"{label}格式错误：“{_brief(token)}”不是有效数字。"
+        ) from exc
+    if not minimum <= value <= maximum:
+        raise PickError(
+            f"{label}必须在 {minimum}–{maximum} 之间，当前为 {_brief(token)}。"
+        )
+    return value
+
+
+def _parse_auto_fields(
+    parsers: list[tuple[str, Callable[[], Any]]],
+    errors: list[str],
+    form: dict[str, Any],
+) -> dict[str, Any] | None:
+    """逐项解析；收集全部字段错误，仅在所有字段都合法时返回解析结果。"""
+    parsed: dict[str, Any] = {}
+    all_valid = True
+    for key, parser in parsers:
+        try:
+            value = parser()
+        except PickError as exc:
+            errors.append(str(exc))
+            all_valid = False
+        else:
+            parsed[key] = value
+            form[key] = value
+    return parsed if all_valid else None
+
+
+def _try_auto_generate(errors: list[str], generator: Callable[[], Any]):
+    try:
+        return generator()
+    except PickError as exc:
+        errors.append(str(exc))
+        return None
+
+
+@require_http_methods(["GET", "POST"])
+def auto_pick(request):
+    """自动选号页：独立于历史开奖数据，不触发官方接口同步。"""
+    method = METHOD_RANDOM
+    errors: list[str] = []
+    result = None
+    form: dict[str, Any] = {
+        "random_red": [],
+        "random_blue": [],
+        "random_count": "",
+        "dan": [],
+        "tuo": [],
+        "dantuo_blue": [],
+        "duplex_red": [],
+        "duplex_blue": [],
+        "pool_red": [],
+        "cover_blue": [],
+    }
+
+    if request.method == "POST":
+        raw_method = str(request.POST.get("method") or "").strip()
+        if raw_method in METHOD_LABELS:
+            method = raw_method
+        else:
+            errors.append("请选择有效的选号方法。")
+
+        if not errors:
+            if method == METHOD_RANDOM:
+                form["random_count"] = str(
+                    request.POST.get("random_count") or ""
+                ).strip()
+                parsed = _parse_auto_fields(
+                    [
+                        (
+                            "random_red",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("random_red"),
+                                "红球",
+                                RED_MIN,
+                                RED_MAX,
+                                max_count=RANDOM_MAX_REDS,
+                            ),
+                        ),
+                        (
+                            "random_blue",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("random_blue"),
+                                "蓝球",
+                                BLUE_MIN,
+                                BLUE_MAX,
+                            ),
+                        ),
+                        (
+                            "random_count",
+                            lambda: _parse_auto_count(
+                                request.POST.get("random_count"),
+                                "注数",
+                                1,
+                                MAX_TICKETS,
+                            ),
+                        ),
+                    ],
+                    errors,
+                    form,
+                )
+                if parsed is not None:
+                    result = _try_auto_generate(
+                        errors,
+                        lambda: generate_random(
+                            parsed["random_red"],
+                            parsed["random_blue"],
+                            parsed["random_count"],
+                        ),
+                    )
+            elif method == METHOD_DANTUO:
+                parsed = _parse_auto_fields(
+                    [
+                        (
+                            "dan",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("dan"),
+                                "红胆",
+                                RED_MIN,
+                                RED_MAX,
+                                max_count=DANTUO_MAX_DAN,
+                            ),
+                        ),
+                        (
+                            "tuo",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("tuo"),
+                                "红拖",
+                                RED_MIN,
+                                RED_MAX,
+                            ),
+                        ),
+                        (
+                            "dantuo_blue",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("dantuo_blue"),
+                                "蓝球",
+                                BLUE_MIN,
+                                BLUE_MAX,
+                            ),
+                        ),
+                    ],
+                    errors,
+                    form,
+                )
+                if parsed is not None:
+                    result = _try_auto_generate(
+                        errors,
+                        lambda: generate_dantuo(
+                            parsed["dan"],
+                            parsed["tuo"],
+                            parsed["dantuo_blue"],
+                        ),
+                    )
+            elif method == METHOD_DUPLEX:
+                parsed = _parse_auto_fields(
+                    [
+                        (
+                            "duplex_red",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("duplex_red"),
+                                "复式红球",
+                                RED_MIN,
+                                RED_MAX,
+                                max_count=DUPLEX_MAX_REDS,
+                            ),
+                        ),
+                        (
+                            "duplex_blue",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("duplex_blue"),
+                                "蓝球",
+                                BLUE_MIN,
+                                BLUE_MAX,
+                            ),
+                        ),
+                    ],
+                    errors,
+                    form,
+                )
+                if parsed is not None:
+                    result = _try_auto_generate(
+                        errors,
+                        lambda: generate_duplex(
+                            parsed["duplex_red"],
+                            parsed["duplex_blue"],
+                        ),
+                    )
+            else:
+                parsed = _parse_auto_fields(
+                    [
+                        (
+                            "pool_red",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("pool_red"),
+                                "红球池",
+                                RED_MIN,
+                                RED_MAX,
+                                max_count=COVER_MAX_POOL,
+                            ),
+                        ),
+                        (
+                            "cover_blue",
+                            lambda: _parse_auto_picks(
+                                request.POST.getlist("cover_blue"),
+                                "蓝球",
+                                BLUE_MIN,
+                                BLUE_MAX,
+                            ),
+                        ),
+                    ],
+                    errors,
+                    form,
+                )
+                if parsed is not None:
+                    level = 4 if method == METHOD_COVER4 else 5
+                    result = _try_auto_generate(
+                        errors,
+                        lambda: generate_cover(
+                            parsed["pool_red"],
+                            level,
+                            parsed["cover_blue"],
+                        ),
+                    )
+
+    context = {
+        "method": method,
+        "method_options": AUTO_METHOD_OPTIONS,
+        "form": form,
+        "errors": errors,
+        "result": result,
+        "red_range": range(RED_MIN, RED_MAX + 1),
+        "blue_range": range(BLUE_MIN, BLUE_MAX + 1),
+        "max_tickets": MAX_TICKETS,
+        "price_per_ticket": PRICE_PER_TICKET,
+        "random_max_reds": RANDOM_MAX_REDS,
+        "dantuo_max_dan": DANTUO_MAX_DAN,
+        "duplex_max_reds": DUPLEX_MAX_REDS,
+        "cover_min_pool": COVER_MIN_POOL,
+        "cover_max_pool": COVER_MAX_POOL,
+    }
+    return render(request, "lottery/auto_pick.html", context)
