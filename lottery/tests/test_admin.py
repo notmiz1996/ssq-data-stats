@@ -38,6 +38,7 @@ from lottery.tests.helpers import login_test_client
 
 ADMIN_BASE = "https://lottery.example.com"
 DATA_URI_RE = re.compile(r"data:image/png;base64,([A-Za-z0-9+/=]+)")
+CSRF_INPUT_RE = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
 
 
 def make_png_bytes(url: str) -> bytes:
@@ -74,6 +75,13 @@ def find_qr_png(response) -> bytes:
     if not match:
         raise AssertionError("响应中没有找到 PNG 二维码 data URI")
     return base64.b64decode(match.group(1))
+
+
+def find_csrf_token(response) -> str:
+    match = CSRF_INPUT_RE.search(response.content.decode("utf-8"))
+    if not match:
+        raise AssertionError("响应页面中没有找到 csrfmiddlewaretoken")
+    return match.group(1)
 
 
 class AdminTestBase(TestCase):
@@ -220,7 +228,7 @@ class LoginTokenAdminPermissionTests(AdminTestBase):
         self.assertContains(response, "撤销全部访问")
         # admin 自带 never_cache，会追加 no-cache/max-age 等指令；no-store 必须在其中。
         self.assertIn("no-store", response["Cache-Control"])
-        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
         self.assertEqual(response["X-Robots-Tag"], "noindex")
 
 
@@ -345,7 +353,7 @@ class LoginTokenAdminGenerateTests(AdminTestBase):
         self.assertNotEqual(qr_png, make_png_bytes(url + "x"))
 
         self.assertIn("no-store", response["Cache-Control"])
-        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
         self.assertEqual(response["X-Robots-Tag"], "noindex")
 
         # 链接仍走现有确认页流程：GET 只展示确认页，POST 后才登录。
@@ -494,16 +502,85 @@ class LoginTokenAdminGenerateTests(AdminTestBase):
             page = client.get(self.admin_url)
             self.assertEqual(page.status_code, 200)
             csrf_token = client.cookies[settings.CSRF_COOKIE_NAME].value
+            # 真实浏览器会带同源 Origin 头；Django 的 CSRF 来源校验必须通过。
             response = client.post(
                 self.admin_url,
                 {
                     "_generate_login_link": "1",
                     "csrfmiddlewaretoken": csrf_token,
                 },
+                HTTP_ORIGIN="http://testserver",
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(LoginToken.objects.count(), 1)
         self.assertEqual(len(find_urls(response)), 1)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
+
+
+class LoginTokenAdminBrowserCsrfTests(AdminTestBase):
+    """回归：真实浏览器表单 POST 会带同源 Origin，不能被页面的 Referrer-Policy 破坏。"""
+
+    def test_forms_work_with_matching_origin_and_same_origin_referrer_policy(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+        origin = "http://testserver"
+        with base_url(ADMIN_BASE):
+            page = client.get(self.admin_url)
+            self.assertEqual(page.status_code, 200)
+            # 旧实现给页面设 Referrer-Policy: no-referrer；Chromium/Edge 在这种页面
+            # 提交表单会发送 Origin: null，Django CSRF 因此返回 403。
+            self.assertEqual(page["Referrer-Policy"], "same-origin")
+            self.assertNotEqual(page["Referrer-Policy"], "no-referrer")
+            self.assertIn("no-store", page["Cache-Control"])
+            token = find_csrf_token(page)
+
+            generated = client.post(
+                self.admin_url,
+                {"_generate_login_link": "1", "csrfmiddlewaretoken": token},
+                HTTP_ORIGIN=origin,
+            )
+            self.assertEqual(generated.status_code, 200)
+            self.assertEqual(len(find_urls(generated)), 1)
+            self.assertIn("no-store", generated["Cache-Control"])
+            self.assertEqual(generated["Referrer-Policy"], "same-origin")
+            generated_html = generated.content.decode("utf-8")
+            self.assertIn('name="_generate_login_link"', generated_html)
+            self.assertIn('name="_revoke_all_access"', generated_html)
+
+            # 生成成功后同一页面仍带表单，必须可以继续用页面内 CSRF token 提交撤销。
+            revoke_token = find_csrf_token(generated)
+            revoked = client.post(
+                self.admin_url,
+                {
+                    "_revoke_all_access": "1",
+                    "confirm_revoke": "1",
+                    "csrfmiddlewaretoken": revoke_token,
+                },
+                HTTP_ORIGIN=origin,
+            )
+        self.assertEqual(revoked.status_code, 302)
+        self.assertEqual(revoked["Location"], self.admin_url)
+        self.assertIn("no-store", revoked["Cache-Control"])
+        self.assertEqual(revoked["Referrer-Policy"], "same-origin")
+        self.assertIsNotNone(LoginToken.objects.get().revoked_at)
+        # 当前管理员会话保持登录。
+        self.assertEqual(client.get(self.admin_url).status_code, 200)
+
+    def test_null_origin_is_still_rejected_even_with_valid_csrf_token(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+        with base_url(ADMIN_BASE):
+            page = client.get(self.admin_url)
+            self.assertEqual(page.status_code, 200)
+            token = find_csrf_token(page)
+            response = client.post(
+                self.admin_url,
+                {"_generate_login_link": "1", "csrfmiddlewaretoken": token},
+                HTTP_ORIGIN="null",
+            )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(LoginToken.objects.count(), 0)
 
 
 class LoginTokenAdminRevokeTests(AdminTestBase):
@@ -571,7 +648,7 @@ class LoginTokenAdminRevokeTests(AdminTestBase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], self.admin_url)
         self.assertIn("no-store", response["Cache-Control"])
-        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
 
         # 所有未使用链接失效；已使用链接保持“已使用”，不会被改写。
         unused_record.refresh_from_db()
@@ -624,8 +701,11 @@ class LoginTokenAdminRevokeTests(AdminTestBase):
                 "confirm_revoke": "1",
                 "csrfmiddlewaretoken": csrf_token,
             },
+            HTTP_ORIGIN="http://testserver",
         )
         self.assertEqual(response.status_code, 302)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response["Referrer-Policy"], "same-origin")
         record.refresh_from_db()
         self.assertIsNotNone(record.revoked_at)
         self.assertEqual(device.get("/auto/").status_code, 302)

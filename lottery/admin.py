@@ -143,9 +143,16 @@ class LoginTokenAdmin(admin.ModelAdmin):
 
     @staticmethod
     def _protect_response(response):
-        """生成的链接/二维码只在本次响应出现：禁止缓存、禁止外泄 Referer。"""
+        """生成的链接/二维码只在本次响应出现：禁止缓存、避免 Referer 外泄。
+
+        这里使用 ``Referrer-Policy: same-origin`` 而不是 ``no-referrer``：
+        本页含生成/撤销表单，Chromium/Edge 在带 ``no-referrer`` 的页面提交表单时
+        会把 Origin 发成 ``null``，被 Django CSRF 的 Origin 校验拒绝（403）。
+        ``same-origin`` 只对同源请求发送 Referer（页面 URL 本身不含 token，
+        表单目标也是本页），跨源请求不发送 Referer；``no-store`` 仍禁止缓存。
+        """
         response["Cache-Control"] = "no-store"
-        response["Referrer-Policy"] = "no-referrer"
+        response["Referrer-Policy"] = "same-origin"
         response["X-Robots-Tag"] = "noindex"
         return response
 
