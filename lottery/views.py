@@ -12,7 +12,7 @@ from .models import BLUE_MAX, BLUE_MIN, MIN_ISSUE, RED_MAX, RED_MIN, Draw
 from .services import SyncError, sync_draws
 
 MAX_RED_PICKS = 6
-ISSUE_PATTERN = re.compile(r"^\d{7}$")
+ISSUE_PATTERN = re.compile(r"^[0-9]{7}$")
 
 DEFAULT_HINT = (
     "请在下方选择红球（1–6 个）或蓝球（可多选）后点击“开始统计”，"
@@ -22,6 +22,12 @@ DEFAULT_HINT = (
 
 class QueryInputError(ValueError):
     """用户输入的选号/期号不合法。"""
+
+
+def _brief(text: str, limit: int = 32) -> str:
+    """错误提示中展示用户输入时截断超长内容，避免回显数千字符。"""
+    text = str(text)
+    return text if len(text) <= limit else f"{text[:limit]}…"
 
 
 def _parse_pick(
@@ -38,12 +44,20 @@ def _parse_pick(
             token = token.strip()
             if not token:
                 continue
-            if not token.isdigit():
-                raise QueryInputError(f"{label}格式错误：“{token}”不是数字。")
-            number = int(token)
+            # 只接受 ASCII 数字：①、²、全角数字等都不能当成号码。
+            if not (token.isascii() and token.isdigit()):
+                raise QueryInputError(f"{label}格式错误：“{_brief(token)}”不是数字。")
+            try:
+                number = int(token)
+            except ValueError as exc:
+                # 例如超长数字串会触发 int() 的位数上限。
+                raise QueryInputError(
+                    f"{label}格式错误：“{_brief(token)}”不是有效数字。"
+                ) from exc
             if not minimum <= number <= maximum:
                 raise QueryInputError(
-                    f"{label}号码超出范围：{token}（应为 {minimum:02d}–{maximum:02d}）。"
+                    f"{label}号码超出范围：{_brief(token)}"
+                    f"（应为 {minimum:02d}–{maximum:02d}）。"
                 )
             if number not in picks:
                 picks.append(number)
@@ -61,7 +75,7 @@ def _validate_start_issue(
 ) -> str | None:
     """返回错误文案；合法时返回 None。"""
     if not ISSUE_PATTERN.fullmatch(raw_start):
-        return f"起始期号格式错误：“{raw_start}”应为 7 位数字期号，例如 2024001。"
+        return f"起始期号格式错误：“{_brief(raw_start)}”应为 7 位数字期号，例如 2024001。"
     if raw_start < MIN_ISSUE:
         return f"起始期号不能早于 {MIN_ISSUE}。"
     if latest_issue is None:

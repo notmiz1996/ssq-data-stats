@@ -15,7 +15,7 @@ RED_MAX = 33
 BLUE_MIN = 1
 BLUE_MAX = 16
 
-ISSUE_PATTERN = re.compile(r"^\d{7}$")
+ISSUE_PATTERN = re.compile(r"^[0-9]{7}$")
 
 
 class Draw(models.Model):

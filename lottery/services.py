@@ -39,7 +39,7 @@ HEADERS = {
 }
 PAGE_SIZE = 500
 DEFAULT_TIMEOUT = 15
-ISSUE_PATTERN = re.compile(r"^\d{7}$")
+ISSUE_PATTERN = re.compile(r"^[0-9]{7}$")
 
 Opener = Callable[..., Any]
 

@@ -373,3 +373,44 @@ class ViewTests(TestCase):
         response = self.get_page({"red": [], "blue": [], "foo": "bar"})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context["hint"])
+
+    # ---------- 回归：非 ASCII 数字与超长输入（评审 rev-att-001-01） ----------
+
+    def test_non_ascii_digit_inputs_are_rejected_without_crashing(self):
+        cases = [
+            ("red", "①"),
+            ("red", "²"),
+            ("blue", "①"),
+            ("red", "９"),
+            ("blue", "²"),
+        ]
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                response = self.get_page({field: [value]})
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.context["query_ran"])
+                self.assertTrue(response.context["errors"])
+                self.assertContains(response, "格式错误")
+
+    def test_overlong_numeric_pick_is_rejected_without_crashing(self):
+        huge = "9" * 5000
+        for field in ("red", "blue"):
+            with self.subTest(field=field):
+                response = self.get_page({field: [huge]})
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.context["query_ran"])
+                self.assertTrue(
+                    any("格式错误" in error for error in response.context["errors"])
+                )
+                self.assertContains(response, "格式错误")
+
+    def test_unicode_and_overlong_start_issue_are_format_errors(self):
+        for value in ("①②③④⑤⑥⑦", "9" * 5000):
+            with self.subTest(value=value[:10]):
+                response = self.get_page({"start_issue": value, "red": ["01"]})
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.context["query_ran"])
+                self.assertTrue(
+                    any("起始期号格式错误" in error for error in response.context["errors"])
+                )
+                self.assertContains(response, "起始期号格式错误")
