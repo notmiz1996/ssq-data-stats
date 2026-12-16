@@ -1,0 +1,690 @@
+{% comment %}
+自动选号页：独立于历史开奖数据，不请求官方接口。
+样式与统计页保持一致（同一套颜色、圆角、按钮与字阶）；本页只保留一个主按钮。
+{% endcomment %}<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>双色球自动选号</title>
+    <style>
+        :root {
+            --page: #f4f5f7;
+            --surface: #ffffff;
+            --ink: #1b2430;
+            --muted: #586574;
+            --faint: #8a94a3;
+            --line: #dfe4ea;
+            --line-strong: #c9d1da;
+            --red: #c92a2a;
+            --red-soft: #fdf0f0;
+            --blue: #1f5fbf;
+            --blue-soft: #eef4fd;
+            --success-bg: #edf7ef;
+            --success-line: #bfe3c6;
+            --success-text: #1f5c2e;
+            --error-bg: #fdf0f0;
+            --error-line: #f0c2c2;
+            --error-text: #8f2020;
+            --radius-sm: 8px;
+            --radius: 12px;
+            --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 6px 16px rgba(16, 24, 40, .05);
+        }
+
+        * { box-sizing: border-box; }
+
+        html { -webkit-text-size-adjust: 100%; }
+
+        body {
+            margin: 0;
+            background: var(--page);
+            color: var(--ink);
+            font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+            font-size: 16px;
+            line-height: 1.55;
+        }
+
+        .page {
+            max-width: 1080px;
+            margin: 0 auto;
+            padding: 40px 20px 64px;
+        }
+
+        /* 顶部页签：统计 / 自动选号 */
+        .top-nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0 0 20px;
+            padding: 4px;
+            width: fit-content;
+            background: #e9edf2;
+            border-radius: 999px;
+        }
+
+        .top-nav__link {
+            padding: 7px 18px;
+            border-radius: 999px;
+            color: var(--muted);
+            font-size: 14px;
+            font-weight: 600;
+            text-decoration: none;
+            line-height: 1.2;
+        }
+
+        .top-nav__link:hover { color: var(--ink); }
+
+        .top-nav__link[aria-current="page"] {
+            background: var(--surface);
+            color: var(--ink);
+            box-shadow: 0 1px 2px rgba(16, 24, 40, .1);
+        }
+
+        .hero { margin-bottom: 24px; }
+
+        .eyebrow {
+            margin: 0 0 6px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: .08em;
+            color: var(--faint);
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 28px;
+            line-height: 1.25;
+            letter-spacing: -.01em;
+        }
+
+        .lede {
+            margin: 8px 0 0;
+            max-width: 48em;
+            color: var(--muted);
+            font-size: 15px;
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+        }
+
+        .label {
+            font-size: 12px;
+            color: var(--faint);
+            letter-spacing: .02em;
+        }
+
+        .alert {
+            margin: 0 0 16px;
+            padding: 12px 16px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            font-size: 14px;
+            line-height: 1.55;
+        }
+
+        .alert strong { font-weight: 600; }
+        .alert--hint { background: var(--surface); color: var(--muted); }
+        .alert--error { background: var(--error-bg); border-color: var(--error-line); color: var(--error-text); }
+        .error-list { margin: 6px 0 0; padding-left: 20px; }
+        .error-list li + li { margin-top: 2px; }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 40px;
+            padding: 8px 18px;
+            border-radius: var(--radius-sm);
+            border: 1px solid transparent;
+            font: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            line-height: 1;
+            text-decoration: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .btn:focus-visible { outline: 3px solid rgba(31, 95, 191, .35); outline-offset: 2px; }
+        .btn--primary { background: var(--ink); color: #ffffff; }
+        .btn--primary:hover { background: #2a3646; }
+        .btn--ghost { background: transparent; color: var(--muted); font-weight: 500; }
+        .btn--ghost:hover { color: var(--ink); background: #eef1f5; }
+
+        .filter-card { padding: 24px; }
+
+        .field { margin: 0 0 24px; padding: 0; border: 0; min-width: 0; }
+        .field:last-of-type { margin-bottom: 0; }
+
+        .field__label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 0 0 4px;
+            padding: 0;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .field__help { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+
+        .mode-options {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 10px;
+        }
+
+        .mode-option {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 12px 14px;
+            border: 1px solid var(--line-strong);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            cursor: pointer;
+        }
+
+        .mode-option input {
+            margin: 3px 0 0;
+            accent-color: var(--ink);
+        }
+
+        .mode-option strong { display: block; font-size: 14px; }
+        .mode-option small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+        .mode-option:has(input:checked) { border-color: var(--ink); background: #f4f6f9; }
+
+        .count-badge {
+            display: inline-block;
+            padding: 1px 8px;
+            border-radius: 999px;
+            background: #eef1f5;
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .select {
+            width: 100%;
+            max-width: 360px;
+            min-height: 40px;
+            padding: 8px 12px;
+            border: 1px solid var(--line-strong);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            color: var(--ink);
+            font: inherit;
+            font-size: 14px;
+        }
+
+        .select:focus-visible { outline: 3px solid rgba(31, 95, 191, .3); outline-offset: 1px; border-color: var(--blue); }
+
+        .balls { display: flex; flex-wrap: wrap; gap: 8px; }
+
+        .ball {
+            position: relative;
+            display: inline-flex;
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+
+        .ball input {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .ball > span {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            height: 100%;
+            border: 1px solid var(--line-strong);
+            border-radius: 50%;
+            background: var(--surface);
+            font-size: 14px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+        }
+
+        .ball--red > span { color: var(--red); }
+        .ball--blue > span { color: var(--blue); }
+        .ball:hover > span { border-color: var(--ink); }
+        .ball--red input:checked + span { background: var(--red); border-color: var(--red); color: #ffffff; }
+        .ball--blue input:checked + span { background: var(--blue); border-color: var(--blue); color: #ffffff; }
+        .ball input:focus-visible + span { outline: 3px solid rgba(31, 95, 191, .35); outline-offset: 2px; }
+        .ball input:disabled + span { opacity: .4; cursor: not-allowed; }
+
+        .form-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-top: 24px;
+            padding-top: 20px;
+            border-top: 1px solid var(--line);
+        }
+
+        .form-actions__note {
+            flex-basis: 100%;
+            margin: 4px 0 0;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .section-heading {
+            margin: 28px 0 12px;
+            font-size: 17px;
+            line-height: 1.3;
+        }
+
+        .section-heading small {
+            margin-left: 6px;
+            color: var(--muted);
+            font-size: 13px;
+            font-weight: 400;
+        }
+
+        .results { margin-top: 24px; }
+
+        .result-card { padding: 20px; min-width: 0; }
+
+        .result-card h2 { margin: 0; font-size: 17px; line-height: 1.3; }
+        .result-card__sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+        .summary-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px 32px;
+            margin: 16px 0 0;
+            padding: 14px 16px;
+            border-radius: var(--radius-sm);
+            background: #f7f8fa;
+        }
+
+        .summary-item {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 96px;
+        }
+
+        .summary-item strong {
+            font-size: 20px;
+            line-height: 1.2;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .result-note { margin: 16px 0 0; }
+
+        .table-wrap {
+            margin-top: 16px;
+            border-top: 1px solid var(--line);
+            overflow-x: auto;
+        }
+
+        .table-wrap--scroll { max-height: 440px; overflow-y: auto; }
+
+        table.tickets {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+
+        table.tickets th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            padding: 10px 8px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--line);
+            color: var(--faint);
+            font-size: 12px;
+            font-weight: 600;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        table.tickets td {
+            padding: 9px 8px;
+            border-bottom: 1px solid #edf0f3;
+            vertical-align: middle;
+        }
+
+        table.tickets tr:last-child td { border-bottom: 0; }
+
+        .date-cell { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+        .numbers { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: nowrap; }
+
+        .mini-ball {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .mini-ball--red { background: var(--red); }
+        .mini-ball--blue { background: var(--blue); }
+
+        .footer-note {
+            margin: 28px 2px 0;
+            color: var(--faint);
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        @media (max-width: 560px) {
+            .page { padding: 24px 14px 48px; }
+            h1 { font-size: 24px; }
+            .filter-card { padding: 18px 16px; }
+            .result-card { padding: 16px; }
+            .ball { width: 34px; height: 34px; }
+            .ball > span { font-size: 13px; }
+        }
+    </style>
+</head>
+<body>
+<main class="page">
+    <nav class="top-nav" aria-label="页面导航">
+        <a class="top-nav__link" href="{% url 'lottery:index' %}">统计</a>
+        <a class="top-nav__link" href="{% url 'lottery:auto_pick' %}" aria-current="page">自动选号</a>
+    </nav>
+
+    <header class="hero">
+        <p class="eyebrow">双色球 · 自动选号</p>
+        <h1>自动选号</h1>
+        <p class="lede">提供五种出号方法：指定号码随机出号、胆拖、复式、中六保四、中六保五。本页不读取历史开奖数据、不触发官方接口同步，每注 6 红 + 1 蓝、2 元，单次最多生成 {{ max_tickets }} 注。</p>
+    </header>
+
+    {% if errors %}
+        <div class="alert alert--error" role="alert">
+            <strong>请检查输入：</strong>
+            <ul class="error-list">
+                {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <section class="card filter-card" aria-label="自动选号条件">
+        <form method="post" action="{% url 'lottery:auto_pick' %}" id="auto-form">
+            {% csrf_token %}
+            <fieldset class="field">
+                <legend class="field__label">选号方法</legend>
+                <p class="field__help">五种方法单选；中六保四与中六保五共用红球池与蓝球输入区，保底级别由所选方法决定。所有方法单次最多 {{ max_tickets }} 注。</p>
+                <div class="mode-options">
+                    {% for option in method_options %}
+                        <label class="mode-option">
+                            <input type="radio" name="method" value="{{ option.value }}"{% if method == option.value %} checked{% endif %}>
+                            <span>
+                                <strong>{{ option.label }}</strong>
+                                <small>{{ option.help }}</small>
+                            </span>
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+
+            <div class="method-panel" data-methods="random">
+                <h2 class="section-heading">输入区：指定号码随机出号</h2>
+                <fieldset class="field">
+                    <legend class="field__label">红球（可指定 0–{{ random_max_reds }} 个） <span class="count-badge" id="random-red-count">已选 0/{{ random_max_reds }}</span></legend>
+                    <p class="field__help">每注都会包含全部指定红球；其余号码从 01–33 中随机补齐。不指定红球时每注随机取 6 个红球。</p>
+                    <div class="balls">
+                        {% for r in red_range %}
+                            <label class="ball ball--red">
+                                <input type="checkbox" name="random_red" value="{{ r|stringformat:'02d' }}"{% if r in form.random_red %} checked{% endif %}>
+                                <span>{{ r|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="field">
+                    <legend class="field__label">蓝球（可指定 0–16 个） <span class="count-badge" id="random-blue-count">已选 0</span></legend>
+                    <p class="field__help">不指定时每注从 01–16 随机取 1 个蓝球；指定 1 个时每注固定该蓝球；指定多个时每注从所选蓝球中尽量均衡地随机取 1 个。</p>
+                    <div class="balls">
+                        {% for b in blue_range %}
+                            <label class="ball ball--blue">
+                                <input type="checkbox" name="random_blue" value="{{ b|stringformat:'02d' }}"{% if b in form.random_blue %} checked{% endif %}>
+                                <span>{{ b|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="field">
+                    <label class="field__label" for="random_count">注数</label>
+                    <input class="select" type="number" id="random_count" name="random_count" min="1" max="{{ max_tickets }}" step="1" value="{{ form.random_count }}">
+                    <p class="field__help">注数范围 1–{{ max_tickets }}。若按指定号码可组成的完整注不足，页面会提示最多可生成的注数并停止，不会输出部分结果。</p>
+                </fieldset>
+            </div>
+
+            <div class="method-panel" data-methods="dantuo">
+                <h2 class="section-heading">输入区：胆拖</h2>
+                <fieldset class="field">
+                    <legend class="field__label">红胆（1–{{ dantuo_max_dan }} 个） <span class="count-badge" id="dan-count">已选 0/{{ dantuo_max_dan }}</span></legend>
+                    <p class="field__help">每注必须包含全部红胆。红胆与红拖不能重复选择同一个号码。</p>
+                    <div class="balls">
+                        {% for r in red_range %}
+                            <label class="ball ball--red">
+                                <input type="checkbox" name="dan" value="{{ r|stringformat:'02d' }}"{% if r in form.dan %} checked{% endif %}>
+                                <span>{{ r|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="field">
+                    <legend class="field__label">红拖 <span class="count-badge" id="tuo-count">已选 0</span></legend>
+                    <p class="field__help">红拖数量至少补足到 6 个（红拖数 ≥ 6 − 红胆数）；系统会生成全部不同的红球组合。</p>
+                    <div class="balls">
+                        {% for r in red_range %}
+                            <label class="ball ball--red">
+                                <input type="checkbox" name="tuo" value="{{ r|stringformat:'02d' }}"{% if r in form.tuo %} checked{% endif %}>
+                                <span>{{ r|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="field">
+                    <legend class="field__label">蓝球（可指定 0–16 个） <span class="count-badge" id="dantuo-blue-count">已选 0</span></legend>
+                    <p class="field__help">标准完整展开：选了蓝球时，每个红球组合与每个所选蓝球各组成一注；未选蓝球时每个红球组合随机取 1 个蓝球。</p>
+                    <div class="balls">
+                        {% for b in blue_range %}
+                            <label class="ball ball--blue">
+                                <input type="checkbox" name="dantuo_blue" value="{{ b|stringformat:'02d' }}"{% if b in form.dantuo_blue %} checked{% endif %}>
+                                <span>{{ b|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+            </div>
+
+            <div class="method-panel" data-methods="duplex">
+                <h2 class="section-heading">输入区：复式</h2>
+                <fieldset class="field">
+                    <legend class="field__label">红球（6–{{ duplex_max_reds }} 个） <span class="count-badge" id="duplex-red-count">已选 0</span></legend>
+                    <p class="field__help">生成所选红球的全部 6 球组合；红球 6 个且蓝球 1 个时属于单式，不能使用复式方法。</p>
+                    <div class="balls">
+                        {% for r in red_range %}
+                            <label class="ball ball--red">
+                                <input type="checkbox" name="duplex_red" value="{{ r|stringformat:'02d' }}"{% if r in form.duplex_red %} checked{% endif %}>
+                                <span>{{ r|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="field">
+                    <legend class="field__label">蓝球（可指定 0–16 个） <span class="count-badge" id="duplex-blue-count">已选 0</span></legend>
+                    <p class="field__help">蓝球标准完整展开：选了蓝球时全部参与组合；未选蓝球时每个红球组合随机取 1 个蓝球。</p>
+                    <div class="balls">
+                        {% for b in blue_range %}
+                            <label class="ball ball--blue">
+                                <input type="checkbox" name="duplex_blue" value="{{ b|stringformat:'02d' }}"{% if b in form.duplex_blue %} checked{% endif %}>
+                                <span>{{ b|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+            </div>
+
+            <div class="method-panel" data-methods="cover4,cover5">
+                <h2 class="section-heading">输入区：中六保四 / 中六保五</h2>
+                <fieldset class="field">
+                    <legend class="field__label">红球池（{{ cover_min_pool }}–{{ cover_max_pool }} 个） <span class="count-badge" id="pool-count">已选 0</span></legend>
+                    <p class="field__help">中六保四：对红球池的任意 6 个开奖红球，至少有一注包含其中 4 个或以上；中六保五：至少有一注包含其中 5 个或以上。注数由确定性覆盖算法自动生成，尽量少但不是数学全局最少。</p>
+                    <div class="balls">
+                        {% for r in red_range %}
+                            <label class="ball ball--red">
+                                <input type="checkbox" name="pool_red" value="{{ r|stringformat:'02d' }}"{% if r in form.pool_red %} checked{% endif %}>
+                                <span>{{ r|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <fieldset class="field">
+                    <legend class="field__label">蓝球（可指定 0–16 个） <span class="count-badge" id="cover-blue-count">已选 0</span></legend>
+                    <p class="field__help">蓝球标准完整展开且不影响上述保底保证：选了蓝球时全部参与组合；未选蓝球时每个红球组合随机取 1 个蓝球。</p>
+                    <div class="balls">
+                        {% for b in blue_range %}
+                            <label class="ball ball--blue">
+                                <input type="checkbox" name="cover_blue" value="{{ b|stringformat:'02d' }}"{% if b in form.cover_blue %} checked{% endif %}>
+                                <span>{{ b|stringformat:"02d" }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn--primary">开始选号</button>
+                <a class="btn btn--ghost" href="{% url 'lottery:auto_pick' %}">清空条件</a>
+                <p class="form-actions__note">单次最多 {{ max_tickets }} 注；每注 2 元，购票金额 = 实际注数 × 2 元。超过上限或输入不合法时只显示提示，不输出部分结果。</p>
+            </div>
+        </form>
+    </section>
+
+    {% if result %}
+        <section class="results" aria-label="自动选号结果">
+            <article class="card result-card">
+                <header class="result-card__head">
+                    <div>
+                        <h2>选号结果</h2>
+                        <p class="result-card__sub">选号方法：<strong>{{ result.method_label }}</strong></p>
+                    </div>
+                </header>
+                <div class="summary-grid">
+                    <div class="summary-item">
+                        <span class="label">实际注数</span>
+                        <strong>{{ result.count }} 注</strong>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">每注单价</span>
+                        <strong>{{ price_per_ticket }} 元</strong>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">购票金额</span>
+                        <strong>{{ result.amount }} 元</strong>
+                    </div>
+                </div>
+                {% if result.note %}<div class="alert alert--hint result-note">{{ result.note }}</div>{% endif %}
+                <div class="table-wrap table-wrap--scroll">
+                    <table class="tickets">
+                        <thead>
+                        <tr><th>序号</th><th>红球（6 个）</th><th>蓝球</th></tr>
+                        </thead>
+                        <tbody>
+                        {% for ticket in result.tickets %}
+                            <tr>
+                                <td class="date-cell">{{ forloop.counter }}</td>
+                                <td>
+                                    <span class="numbers">
+                                        {% for n in ticket.0 %}<span class="mini-ball mini-ball--red">{{ n|stringformat:"02d" }}</span>{% endfor %}
+                                    </span>
+                                </td>
+                                <td><span class="mini-ball mini-ball--blue">{{ ticket.1|stringformat:"02d" }}</span></td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </article>
+        </section>
+    {% endif %}
+
+    <p class="footer-note">
+        自动选号仅按所选规则生成号码，不读取历史开奖数据，也不触发官方接口同步。中六保四/中六保五的注数由确定性覆盖算法自动生成，尽量少但不承诺数学全局最少；彩票开奖具有随机性，本工具不提供预测或收益承诺。
+    </p>
+</main>
+
+<script>
+    (function () {
+        function setupSelection(name, maxCount, counterId) {
+            var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="' + name + '"]'));
+            var counter = document.getElementById(counterId);
+            if (!boxes.length) { return; }
+
+            function refresh() {
+                var checked = boxes.filter(function (box) { return box.checked; }).length;
+                if (counter) {
+                    counter.textContent = maxCount
+                        ? '已选 ' + checked + '/' + maxCount
+                        : '已选 ' + checked;
+                }
+                if (maxCount) {
+                    boxes.forEach(function (box) {
+                        if (!box.checked) { box.disabled = checked >= maxCount; }
+                    });
+                }
+            }
+
+            boxes.forEach(function (box) { box.addEventListener('change', refresh); });
+            refresh();
+        }
+
+        setupSelection('random_red', {{ random_max_reds }}, 'random-red-count');
+        setupSelection('random_blue', 0, 'random-blue-count');
+        setupSelection('dan', {{ dantuo_max_dan }}, 'dan-count');
+        setupSelection('tuo', 0, 'tuo-count');
+        setupSelection('dantuo_blue', 0, 'dantuo-blue-count');
+        setupSelection('duplex_red', {{ duplex_max_reds }}, 'duplex-red-count');
+        setupSelection('duplex_blue', 0, 'duplex-blue-count');
+        setupSelection('pool_red', {{ cover_max_pool }}, 'pool-count');
+        setupSelection('cover_blue', 0, 'cover-blue-count');
+
+        var radios = Array.prototype.slice.call(document.querySelectorAll('input[name="method"]'));
+        var panels = Array.prototype.slice.call(document.querySelectorAll('.method-panel'));
+
+        function showPanel() {
+            var checked = document.querySelector('input[name="method"]:checked');
+            if (!checked) { return; }
+            var current = checked.value;
+            panels.forEach(function (panel) {
+                var methods = (panel.getAttribute('data-methods') || '').split(',');
+                panel.hidden = methods.indexOf(current) === -1;
+            });
+        }
+
+        radios.forEach(function (radio) { radio.addEventListener('change', showPanel); });
+        showPanel();
+    })();
+</script>
+</body>
+</html>
