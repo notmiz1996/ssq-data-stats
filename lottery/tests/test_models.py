@@ -56,10 +56,14 @@ class DrawModelTests(TestCase):
             with self.subTest(blue=blue), self.assertRaises(ValidationError):
                 Draw.objects.create(**draw_values(blue=blue))
 
-    def test_issue_must_be_seven_digits_from_2024_on(self):
-        for issue in ("abc", "2024", "2023001", "20240011"):
+    def test_issue_must_be_seven_digits_from_2013001_on(self):
+        for issue in ("abc", "2024", "2013000", "2012001", "20240011"):
             with self.subTest(issue=issue), self.assertRaises(ValidationError):
                 Draw.objects.create(**draw_values(issue=issue))
+
+    def test_earliest_official_issue_2013001_is_accepted(self):
+        draw = Draw.objects.create(**draw_values(issue="2013001"))
+        self.assertEqual(draw.issue, "2013001")
 
     def test_issue_is_unique(self):
         Draw.objects.create(**draw_values())
