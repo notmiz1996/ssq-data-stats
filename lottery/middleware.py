@@ -9,11 +9,17 @@ from .access import SESSION_KEY, is_logged_in
 
 
 class LotterySecurityMiddleware:
-    """为应用响应加no-referrer/no-store/noindex，并保证生产会话 cookie 带 Secure。
+    """为应用响应加 origin/no-store/noindex，并保证生产会话 cookie 带 Secure。
 
     放在 MIDDLEWARE 中 SessionMiddleware 之前，使响应阶段晚于
     SessionMiddleware 写入 session cookie，从而可以补上 Secure 属性。
     生产判定：DEBUG=0 或 SESSION_COOKIE_SECURE=True（可由 DJANGO_SECURE_COOKIES=1 开启）。
+
+    Referrer-Policy 使用 ``origin`` 而不是 ``no-referrer``：应用页面（/enter/<token>/
+    确认页、/auto/、首页等）含表单；Chromium/Edge 在带 ``no-referrer`` 的文档里提交
+    表单会发送 ``Origin: null``，被 Django CSRF 的 Origin 校验拒绝（403）。``origin``
+    只向同源和跨源请求发送 ``scheme://host[:port]`` 这一段，不包含 /enter/<token>/ 的
+    路径或 token，因此不会泄露一次性登录链接；``no-store``/``noindex`` 保持不变。
     """
 
     def __init__(self, get_response):
@@ -22,9 +28,9 @@ class LotterySecurityMiddleware:
     def __call__(self, request):
         response = self.get_response(request)
 
-        # Django admin 保留自身登录与行为，不在此次改造范围；静态资源无需这些头。
+        # Django admin 保留自身登录与行为；静态资源无需这些头。
         if not request.path.startswith(("/admin/", "/static/")):
-            response["Referrer-Policy"] = "no-referrer"
+            response["Referrer-Policy"] = "origin"
             response["Cache-Control"] = "no-store"
             response["X-Robots-Tag"] = "noindex"
 

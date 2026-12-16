@@ -128,7 +128,7 @@ python manage.py revoke_access
 - 会话 cookie：`SESSION_COOKIE_HTTPONLY=True`、`SESSION_COOKIE_SAMESITE="Lax"`。本地开发默认 `DEBUG=1`，HTTP 下仍可登录（不设 Secure）。
 - 生产环境设 `DJANGO_DEBUG=0`，会话 cookie 会自动带 `Secure`；也可用 `DJANGO_SECURE_COOKIES=1` 强制开启。生产环境必须通过 **HTTPS** 访问（建议在 Nginx 等反向代理终止 TLS 后转发给 Django），否则带 Secure 的 cookie 不会被浏览器发送，登录状态无法保持。CSRF cookie 也随生产模式设为 Secure。
 - 生产环境同时建议设置强随机的 `DJANGO_SECRET_KEY` 和准确的 `DJANGO_ALLOWED_HOSTS`（例如 `lottery.example.com`）。
-- 登录入口、登录说明页和受保护应用页面的响应带 `Referrer-Policy: no-referrer`、`Cache-Control: no-store`、`X-Robots-Tag: noindex`；应用代码不打印 token（但 Web 服务器/反向代理的访问日志可能记录 URL 路径，部署时请留意日志权限与保留策略）。
+- 登录入口、登录说明页和受保护应用页面的响应带 `Referrer-Policy: origin`、`Cache-Control: no-store`、`X-Robots-Tag: noindex`；`origin` 只发送 `scheme://host[:port]`，不包含 `/enter/<token>/` 的路径与 token。这里不用 `no-referrer`：真实 Chromium/Edge 在 `no-referrer` 文档中提交表单会发送 `Origin: null`，被 Django CSRF 来源校验拒绝（403），会影响确认页“点击登录”、自动选号与“立即更新”等 POST。应用代码不打印 token（但 Web 服务器/反向代理的访问日志可能记录 URL 路径，部署时请留意日志权限与保留策略）。
 - 本次只实现登录能力，**未执行云服务器/Nginx/HTTPS 证书的实际部署**；后续单独建部署目标。部署时请将 `LOGIN_BASE_URL` 设置为最终 HTTPS 域名。
 
 ### 6. 二维码依赖与已知限制
@@ -278,7 +278,7 @@ python manage.py createsuperuser
 python manage.py test
 ```
 
-自动化测试覆盖（当前共 181 项：原有 161 项全部保留，新增 Django admin 登录链接管理测试 20 项）：
+自动化测试覆盖（当前共 185 项：原有 161 项全部保留，新增 Django admin 登录链接管理测试 20 项、应用侧浏览器 Origin/CSRF 回归测试 4 项）：
 
 - 同步解析与抓取：正常字段归一化、非法红/蓝球/日期/期号、接口异常状态、网络错误、非法 JSON、重复期号、默认起始期 2013001、2013001 之前与早于请求起点的记录过滤；
 - 同步入库：首次从 2013001 全量、增量补齐、重复执行幂等、内容变更更新、`--full`、接口失败保留旧数据、非法记录整体回滚、空结果；
@@ -290,6 +290,7 @@ python manage.py test
 - 更新机制：打开页面自动同步、同步成功/失败提示、失败时保留数据、旧库经真实同步逻辑自动回填、回填失败后旧库仍可用于统计、手动更新成功/失败、非 POST 请求拒绝、视图经真实同步逻辑写入新期号；
 - 管理命令 `sync_ssq` 的成功与失败路径；
 - 访问登录：命令生成（基础 URL 来自参数/环境变量、缺失或非法 URL 报错且不留下链接、默认 24 小时与 `--ttl-hours`、token ≥32 字节熵且数据库只存 SHA-256 哈希、哈希唯一约束、可多次生成互不覆盖）；二维码（PNG 与 SVG 文件、文件内容与“完整登录 URL 原样编码”的 segno 产物逐字节一致、URL 改动负向对照、文件路径输出、非法扩展名与写入失败不留下可用 token）；首次登录（有效链接 GET 返回 200 确认页、token 未消费、不建立会话且不下发 session cookie、页面含 POST 到同一 URL 的表单与 CSRF token、反复 GET 仍有效；POST 后原子消费、`used_at` 落库、302 跳转 `/` 且 Location 不含 token、长期会话 cookie 的 HttpOnly/SameSite=Lax/有效期、DEBUG=0 与显式 Secure 开关下带 Secure、本地 DEBUG=1 可登录、GET 不轮换 session key 而 POST 成功后才轮换）；并发消费（两个线程都通过预检查后同时消费同一 token，只有一个成功、另一个得到“已使用”，且 `used_at` 只落一次）；失效路径（无论 GET 或 POST，无效/过期/已使用/已撤销均友好中文提示、不 500、不显示业务数据、不回显 token、不在失败响应中建立登录会话；同一链接第二次 POST 提示已使用）；访问控制（未登录访问 `/`、`/auto/`、POST `/refresh/` 跳转 `/login/` 且不触发同步，含强制 CSRF 校验时未登录 POST `/refresh/` 仍在 CSRF 前被引导到登录页、已登录但无 CSRF 的 POST 仍被拒绝、未登录 POST `/enter/<token>/` 无 CSRF 时 403 且不消费 token、先 GET 拿 CSRF token 后即可正常登录、`/login/` 公开、登录后可用、主界面无退出/注销入口、admin 登录不受影响）；会话续期（手动把会话有效期改短后访问页面，续回约 365 天并重新下发 cookie）；撤销命令（未使用链接全部失效、所有 lottery 会话注销、非 lottery/admin 会话保留）；多设备各自链接与旧链接不可复用；登录相关响应安全头；完整开关组合下有/无 Secure 的验证；
+- 应用侧浏览器 Origin/CSRF 回归：强制 CSRF 校验且带同源 `Origin` 的 POST 在登录确认（`/enter/<token>/`）、自动选号 `/auto/`（随机方法 1 注）与 `/refresh/` 均成功（分别 302/200/302，不出现 403），确认页、自动选号页 GET 与相关 POST 响应 `Referrer-Policy` 为 `origin` 而非 `no-referrer`；`Origin: null` 即使带有效 CSRF token 仍被拒绝（403），登录确认不消费 token、`/refresh/` 不触发同步；另用真实 Edge 浏览器走通确认页点击登录→首页、重复链接提示已使用、自动选号 POST、`/refresh/` POST、admin 生成链接在该浏览器登录成功、admin 撤销并保留 admin 会话；
 - Django admin 登录链接管理：匿名访问列表/新增/生成/撤销被跳转 admin 登录且不产生记录；普通 staff 即使被授予全部 `LoginToken` 模型权限仍被 403 拒绝、不生成也不撤销；admin 自身账号登录后可用，且 admin 登录与应用登录互不替代；只读列表显示创建/过期/使用/撤销时间与四种状态、只显示脱敏哈希、不出现原始 token/旧二维码 data URI、完整哈希也不显示；无新增/编辑/删除表单（add/change/delete 返回 403、POST 修改哈希被拒且原哈希不变、详情页无保存按钮）；生成成功在同一响应显示完整 URL 与 PNG data URI（data URI 解码后的二维码与按完整 URL 生成的 segno 产物逐字节一致，URL 多加字符则不同）、下载入口、默认 24 小时、明文 URL 仅在该次响应出现且不落库（数据库只留哈希）、后续列表不再出现该 URL/二维码、生成的链接仍走确认页 GET 不消费/POST 才登录流程；重复生成互不覆盖且第二次响应不回显旧链接；基础 URL 来自 settings 或 `LOGIN_BASE_URL`/`PUBLIC_BASE_URL` 环境变量，缺失/非法（非 http(s)、带查询串）时给出明确提示且不创建 token/二维码，二维码生成失败不留下 token；缺失基础 URL 或配置了其他基础 URL 时均不采信请求 Host 头；生成与撤销 POST 未带 CSRF token 时 403 且无副作用；带同源 `Origin`（模拟真实浏览器）且 CSRF token 有效时生成 200、撤销 302，生成成功页的 `Referrer-Policy` 为 `same-origin` 且仍带两个表单、可继续提交撤销，`Origin: null` 即使 CSRF token 有效也仍被拒绝（未用 `CSRF_TRUSTED_ORIGINS` 放宽）；撤销未勾选确认时提示且不生效，勾选确认后撤销未使用链接、注销应用会话、保留当前管理员与其他 admin 会话（含同样带应用登录态的其他 admin 会话只移除应用登录态）、未使用/已使用状态不被误改、给出成功条数反馈；管理命令同样保留带应用登录态的管理员会话；
 - 自动选号生成器与页面：五种方法正常/边界/负向；指定号码随机每注包含指定红球、蓝球固定/均衡、完整注去重、组合不足提示最多 M 注且无部分结果、上限 500；胆拖/复式组合数与金额、非法与超限；中六保四/保五对 N=7–15 逐个穷举所有 6 元开奖子集验证交集保底、红球结果确定性、蓝球标准展开不影响保底、超限提示；导航页签、无开奖数据可用、不触发官方同步、统计页旧模式与手动更新回归、空提交与非法方法、输入校验（越界、重复、非整数、红球数、复式未超单式、红球池超界等）；
 - 复制号码：按钮与隐藏复制文本仅在结果存在时渲染、无结果/出错时不渲染、按钮为 `type="button"` 且在表单之外；五种方法下复制文本与页面表格及实际结果（含随机蓝球、最后一注）逐行一致、格式与顺序正确、不含额外文字；脚本优先 Clipboard API 并在不可用时回退 `document.execCommand('copy')`，包含成功/失败反馈。
@@ -311,7 +312,7 @@ lottery/
   services.py             # 官方接口抓取、解析校验、全量/历史回填/增量幂等同步
   picker.py               # 自动选号：五种方法校验/生成、随机去重与均衡、确定性覆盖算法
   access.py               # 一次性 token 生成/哈希/原子消费、base URL 配置/校验、撤销访问（保留 admin 登录）、会话建立与登录装饰器
-  middleware.py           # 会话每次访问续期；no-referrer/no-store/noindex；生产 cookie Secure
+  middleware.py           # 会话每次访问续期；origin/no-store/noindex；生产 cookie Secure
   qr.py                   # segno 本地离线生成 PNG/SVG 二维码与内存 PNG data URI
   views.py                # 统计页、自动选号页、登录说明/入口/失效提示、输入校验、自动同步、手动更新
   urls.py                 # /、/auto/、/refresh/、/login/、/enter/<token>/
@@ -348,7 +349,7 @@ scripts/fetch_ssq.py      # 已有的离线抓取脚本（只读参考）
 - **为什么一次性 token 只存哈希并做条件 UPDATE**：数据库泄露时无法还原原始 token；服务端用 `token_hash` 唯一约束防重复，消费时执行 `UPDATE ... WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now`，只有影响行数为 1 的请求才能建立会话，因此并发重复打开同一链接也只会成功一次。消费失败按无效/过期/已使用/已撤销给出统一风格的中文提示，不返回业务数据。
 - **为什么登录链接必须显式提供 base URL**：同一份代码既可能在本机 `127.0.0.1:8001` 自测，也可能部署到已备案域名，硬编码主机在切换环境时会生成不可用链接且会泄露内网地址；因此命令的基础 URL 由 `--base-url` 或 `LOGIN_BASE_URL`/`PUBLIC_BASE_URL` 提供，后台只读取后者与 settings，缺失或非法时命令和后台都报错且不创建 token，后台绝不用请求 Host 头推断。
 - **为什么登录会话用自定义中间件续期**：使用现有 Django session 而不引入用户注册体系；登录成功时 `cycle_key()` 防会话固定，并设置 365 天过期；已登录请求进入视图前由 `LotterySessionMiddleware` 通过 `set_expiry()` 把有效期重新续到 365 天，Django 会随响应重新下发带新过期时间的 cookie。
-- **为什么登录安全头放在中间件**：`LotterySecurityMiddleware` 位于 `SessionMiddleware` 之前，响应阶段在其之后运行，因此可在 DEBUG=0 时为目标会话 cookie 补上 Secure，并统一为应用响应加 `Referrer-Policy: no-referrer`、`Cache-Control: no-store`、`X-Robots-Tag: noindex`；`/admin/` 一般页面与 `/static/` 不在统一登录头范围（Django admin 自带 `never_cache`），但「登录链接管理」页会显式设置 no-store/same-origin/noindex（不用 no-referrer，避免浏览器表单 POST 发送 `Origin: null` 导致 CSRF 403）。
+- **为什么登录安全头放在中间件**：`LotterySecurityMiddleware` 位于 `SessionMiddleware` 之前，响应阶段在其之后运行，因此可在 DEBUG=0 时为目标会话 cookie 补上 Secure，并统一为应用响应加 `Referrer-Policy: origin`、`Cache-Control: no-store`、`X-Robots-Tag: noindex`。应用页面统一用 `origin` 而不是 `no-referrer`：确认页 `/enter/<token>/`、自动选号页与首页都有表单，Chromium/Edge 在 `no-referrer` 文档里提交表单会把 `Origin` 发成 `null`，被 Django CSRF 的 Origin 校验拒绝（实测会导致“点击登录”、自动选号、立即更新全部 403）；`origin` 只发送 `scheme://host[:port]`（不含 `/enter/<token>/` 路径和 token），同源表单 POST 仍发送真实 Origin，跨源同样只得到源，安全上等效且不泄露 token。`/admin/` 一般页面与 `/static/` 不在统一登录头范围（Django admin 自带 `never_cache`），但「登录链接管理」页会显式设置 no-store/same-origin/noindex（同样避开 `Origin: null` 问题；管理页 URL 本身不含 token）。
 - **为什么还要一个登录门禁中间件**：Django 的 CSRF 中间件在视图装饰器之前执行；如果只在视图上加装饰器，未登录直接 POST `/refresh/` 会先得到 CSRF 错误，而不是登录说明页。`LotteryLoginGateMiddleware` 在 CSRF 之前检查带登录标记的视图，统一 302 到 `/login/`；已登录请求仍会正常经过 CSRF 校验（没有 CSRF token 的 POST 仍被拒绝）。
 - **为什么登录链接先显示确认页再消费**：微信/短信/邮件预览、安全软件或浏览器预取可能自动访问链接。若 GET 直接消费 token，一次性链接可能在使用者看到之前就失效。现在 GET `/enter/<token>/` 只做只读校验并展示确认页，POST 才原子消费；确认页表单提交到同一 URL 并带 CSRF token，`/enter/` 视图本身不需要已登录，因此未登录点击按钮可正常完成登录，同时仍受 CSRF 保护。二维码仍编码同一个 GET 入口 URL。
 - **自动选号独立于开奖数据**：自动选号视图不调用同步逻辑、不查询 `Draw`，因此不会因网络或本地数据缺失而不可用；「自动选号」与「统计」只是同一应用的两个页面。

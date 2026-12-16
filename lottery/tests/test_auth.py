@@ -11,6 +11,7 @@ import threading
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlparse
 
@@ -503,20 +504,20 @@ class LoginFlowTests(TestCase):
         response = self.client.get(f"/enter/{raw_token}/")
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "lottery/login_confirm.html")
-        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Referrer-Policy"], "origin")
         self.assertEqual(response["Cache-Control"], "no-store")
         self.assertEqual(response["X-Robots-Tag"], "noindex")
 
         response = self.client.post(f"/enter/{raw_token}/")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Referrer-Policy"], "origin")
         self.assertEqual(response["Cache-Control"], "no-store")
         self.assertEqual(response["X-Robots-Tag"], "noindex")
 
         for path in ("/login/", "/enter/invalid-token/"):
             with self.subTest(path=path):
                 response = Client().get(path)
-                self.assertEqual(response["Referrer-Policy"], "no-referrer")
+                self.assertEqual(response["Referrer-Policy"], "origin")
                 self.assertEqual(response["Cache-Control"], "no-store")
                 self.assertEqual(response["X-Robots-Tag"], "noindex")
 
@@ -553,6 +554,30 @@ class LoginFlowTests(TestCase):
 
 
 class AccessControlTests(TestCase):
+    def _csrf_token(self, client):
+        return client.cookies[settings.CSRF_COOKIE_NAME].value
+
+    def _login_with_browser_origin(self, client):
+        """真实浏览器形态的登录：GET 确认页拿 CSRF token，POST 带同源 Origin。"""
+        raw_token, record = generate_login_token()
+        path = f"/enter/{raw_token}/"
+        page = client.get(path)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page["Referrer-Policy"], "origin")
+        self.assertNotEqual(page["Referrer-Policy"], "no-referrer")
+        response = client.post(
+            path,
+            {"csrfmiddlewaretoken": self._csrf_token(client)},
+            HTTP_ORIGIN="http://testserver",
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+        self.assertEqual(response["Referrer-Policy"], "origin")
+        record.refresh_from_db()
+        self.assertIsNotNone(record.used_at)
+        self.assertTrue(client.session.get(SESSION_KEY))
+        return raw_token
+
     def test_unauthenticated_app_routes_redirect_to_login_help_without_data(self):
         with patch("lottery.views.sync_draws") as sync:
             for method, path in (
@@ -589,11 +614,17 @@ class AccessControlTests(TestCase):
         self.assertFalse(client.session.get(SESSION_KEY))
 
         # 先 GET 确认页拿到 CSRF token，再 POST 即可在未登录状态下完成登录。
+        # 真实浏览器会带同源 Origin 头；Django 的 CSRF 来源校验必须通过。
         self.assertEqual(client.get(path).status_code, 200)
         csrf_token = client.cookies[settings.CSRF_COOKIE_NAME].value
-        response = client.post(path, {"csrfmiddlewaretoken": csrf_token})
+        response = client.post(
+            path,
+            {"csrfmiddlewaretoken": csrf_token},
+            HTTP_ORIGIN="http://testserver",
+        )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/")
+        self.assertEqual(response["Referrer-Policy"], "origin")
         record.refresh_from_db()
         self.assertIsNotNone(record.used_at)
 
@@ -608,6 +639,98 @@ class AccessControlTests(TestCase):
         )
         with patch("lottery.views.sync_draws") as sync:
             response = client.post("/refresh/")
+        self.assertEqual(response.status_code, 403)
+        sync.assert_not_called()
+
+    def test_login_confirm_post_accepts_same_origin_and_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        raw_token, record = generate_login_token()
+        path = f"/enter/{raw_token}/"
+        page = client.get(path)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page["Referrer-Policy"], "origin")
+        self.assertEqual(page["Cache-Control"], "no-store")
+        self.assertEqual(page["X-Robots-Tag"], "noindex")
+
+        response = client.post(
+            path,
+            {"csrfmiddlewaretoken": self._csrf_token(client)},
+            HTTP_ORIGIN="http://testserver",
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+        self.assertEqual(response["Referrer-Policy"], "origin")
+        record.refresh_from_db()
+        self.assertIsNotNone(record.used_at)
+        self.assertTrue(client.session.get(SESSION_KEY))
+
+    def test_auto_pick_post_accepts_same_origin_and_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        self._login_with_browser_origin(client)
+        page = client.get("/auto/")
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page["Referrer-Policy"], "origin")
+        self.assertNotEqual(page["Referrer-Policy"], "no-referrer")
+        self.assertEqual(page["Cache-Control"], "no-store")
+
+        response = client.post(
+            "/auto/",
+            {
+                "method": "random",
+                "random_count": "1",
+                "random_red": ["01"],
+                "random_blue": ["01"],
+                "csrfmiddlewaretoken": self._csrf_token(client),
+            },
+            HTTP_ORIGIN="http://testserver",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Referrer-Policy"], "origin")
+        self.assertTemplateUsed(response, "lottery/auto_pick.html")
+        self.assertContains(response, "选号结果")
+        self.assertContains(response, "实际注数")
+
+    def test_refresh_post_accepts_same_origin_and_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        self._login_with_browser_origin(client)
+        report = SimpleNamespace(
+            mode_label="增量", created=0, updated=0, stored=0, latest_issue=""
+        )
+        with patch("lottery.views.sync_draws", return_value=report):
+            response = client.post(
+                "/refresh/",
+                {"csrfmiddlewaretoken": self._csrf_token(client)},
+                HTTP_ORIGIN="http://testserver",
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+        self.assertEqual(response["Referrer-Policy"], "origin")
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_null_origin_is_still_rejected_on_app_posts(self):
+        client = Client(enforce_csrf_checks=True)
+        raw_token, record = generate_login_token()
+        path = f"/enter/{raw_token}/"
+        page = client.get(path)
+        self.assertEqual(page.status_code, 200)
+        response = client.post(
+            path,
+            {"csrfmiddlewaretoken": self._csrf_token(client)},
+            HTTP_ORIGIN="null",
+        )
+        self.assertEqual(response.status_code, 403)
+        record.refresh_from_db()
+        self.assertIsNone(record.used_at)
+        self.assertFalse(client.session.get(SESSION_KEY))
+
+        logged_in = Client(enforce_csrf_checks=True)
+        self._login_with_browser_origin(logged_in)
+        with patch("lottery.views.sync_draws") as sync:
+            response = logged_in.post(
+                "/refresh/",
+                {"csrfmiddlewaretoken": self._csrf_token(logged_in)},
+                HTTP_ORIGIN="null",
+            )
         self.assertEqual(response.status_code, 403)
         sync.assert_not_called()
 
