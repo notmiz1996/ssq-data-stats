@@ -4,8 +4,10 @@
 https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq
 
 同步策略：
-- 本地无数据（首次运行）时全量拉取 issueStart=2024001 至最新一期；
-- 已有数据时增量拉取 issueStart=<本地最新期号> 之后的记录（含最新期），
+- 本地无数据（首次运行）时从官网最早可查期号 2013001 全量拉取至最新一期；
+- 已有数据但最早一条晚于 2013001（例如旧版本只导入了 2024001 之后）时，
+  从 2013001 起自动回填缺失历史，无需删库；
+- 已有完整历史（最早一条为 2013001）时，从本地最新期号增量拉取（含最新期），
   再按 issue 幂等 upsert；
 - 抓取、解析、校验全部在写库前完成，写库使用事务，任何失败都不会破坏已有数据。
 """
@@ -50,7 +52,7 @@ class SyncError(RuntimeError):
 
 @dataclass(frozen=True)
 class SyncReport:
-    mode: str  # "full" | "incremental"
+    mode: str  # "full" | "backfill" | "incremental"
     start_issue: str
     fetched: int
     created: int
@@ -61,7 +63,10 @@ class SyncReport:
 
     @property
     def mode_label(self) -> str:
-        return "全量" if self.mode == "full" else "增量"
+        return {
+            "full": "全量",
+            "backfill": "历史回填",
+        }.get(self.mode, "增量")
 
 
 def build_url(issue_start: str) -> str:
@@ -173,7 +178,7 @@ def fetch_draw_records(
     records: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in result:
-        # 接口若忽略 issueStart 返回更早期号，直接忽略；2023 年及以前不属于本期范围。
+        # 接口若忽略 issueStart 返回更早期号，直接忽略；早于官网最早可查期 2013001 的数据不纳入。
         code = str(item.get("code", "")).strip() if isinstance(item, dict) else ""
         if ISSUE_PATTERN.fullmatch(code) and code < MIN_ISSUE:
             continue
@@ -211,7 +216,8 @@ def sync_draws(
 ) -> SyncReport:
     """把官方开奖同步到本地数据库。
 
-    - 本地为空或 full=True：从 2024001 全量抓取；
+    - 本地为空或 full=True：从 2013001 全量抓取；
+    - 已有数据但最早期号晚于 2013001：从 2013001 起回填缺失历史（如旧库仅含 2024001 起）；
     - 否则：从本地最新期号增量抓取并幂等 upsert。
     先抓取并校验所有记录，再在单个事务内写库；失败时抛出 SyncError，已有数据不变。
     """
@@ -222,8 +228,15 @@ def sync_draws(
         mode = "full"
         start_issue = MIN_ISSUE
     else:
-        mode = "incremental"
-        start_issue = latest_local
+        earliest_local = (
+            Draw.objects.order_by("issue").values_list("issue", flat=True).first()
+        )
+        if earliest_local is not None and earliest_local > MIN_ISSUE:
+            mode = "backfill"
+            start_issue = MIN_ISSUE
+        else:
+            mode = "incremental"
+            start_issue = latest_local
 
     records = fetch_draw_records(
         issue_start=start_issue, opener=opener, timeout=timeout

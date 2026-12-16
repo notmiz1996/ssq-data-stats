@@ -6,13 +6,13 @@ from lottery.services import SyncError, sync_draws
 
 
 class Command(BaseCommand):
-    help = "从官方接口同步双色球开奖数据（2024001 至今，默认增量，可加 --full 全量校对）"
+    help = "从官方接口同步双色球开奖数据（2013001 至今，默认增量，可加 --full 全量校对）"
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--full",
             action="store_true",
-            help="从 2024001 起全量重新拉取并按期号幂等更新",
+            help="从 2013001 起全量重新拉取并按期号幂等更新",
         )
 
     def handle(self, *args, **options):

@@ -191,6 +191,33 @@
 
         .field__help { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 
+        /* 红区统计模式：单选卡片，默认“相邻” */
+        .mode-options {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 10px;
+        }
+
+        .mode-option {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 12px 14px;
+            border: 1px solid var(--line-strong);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            cursor: pointer;
+        }
+
+        .mode-option input {
+            margin: 3px 0 0;
+            accent-color: var(--ink);
+        }
+
+        .mode-option strong { display: block; font-size: 14px; }
+        .mode-option small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+        .mode-option:has(input:checked) { border-color: var(--ink); background: #f4f6f9; }
+
         .count-badge {
             display: inline-block;
             padding: 1px 8px;
@@ -434,7 +461,7 @@
 <body>
 <main class="page">
     <header class="hero">
-        <p class="eyebrow">双色球 · 2024001 期至今</p>
+        <p class="eyebrow">双色球 · 2013001 期至今</p>
         <h1>开奖数据与选号命中统计</h1>
         <p class="lede">从中国福利彩票官方开奖公告自动同步数据。选择红球、蓝球与起始期号，分别查看历史命中次数和命中期的完整开奖号码。</p>
     </header>
@@ -452,7 +479,7 @@
             </div>
             <div class="data-bar__item">
                 <span class="label">统计区间</span>
-                <strong>2024001 — {% if latest_issue %}{{ latest_issue }}{% else %}—{% endif %}</strong>
+                <strong>2013001 — {% if latest_issue %}{{ latest_issue }}{% else %}—{% endif %}</strong>
             </div>
         </div>
         <form method="post" action="{% url 'lottery:refresh' %}">
@@ -460,7 +487,7 @@
             <button type="submit" class="btn btn--secondary">立即更新</button>
         </form>
     </section>
-    <p class="status-note">每次打开或刷新页面都会自动检查官方最新开奖并补齐新增期号；重复更新不会产生重复记录。</p>
+    <p class="status-note">每次打开或刷新页面都会自动检查官方最新开奖并补齐新增期号；若本地缺少 2013001 起的历史，也会自动回填。重复更新不会产生重复记录。</p>
 
     {% if messages %}
         {% for message in messages %}
@@ -506,12 +533,39 @@
                         <option value="{{ min_issue }}">{{ min_issue }}</option>
                     {% endfor %}
                 </select>
-                <p class="field__help">统计从该期开始至最新一期；默认为 2024001。</p>
+                <p class="field__help">统计从该期开始至最新一期；默认为 2013001（官网最早可查期号）。</p>
             </div>
 
             <fieldset class="field">
+                <legend class="field__label">红区统计模式</legend>
+                <p class="field__help">模式只影响红区命中规则，蓝区规则不变；默认“相邻”，可随时切换。</p>
+                <div class="mode-options">
+                    <label class="mode-option">
+                        <input type="radio" name="mode" value="adjacent"{% if red_mode == "adjacent" %} checked{% endif %}>
+                        <span>
+                            <strong>相邻（默认）</strong>
+                            <small>所选红球全部出现，且在当期 6 个红球升序排列中构成一个连续块（中间不能夹入其他开奖红球）；所选号码自身不必连续。</small>
+                        </span>
+                    </label>
+                    <label class="mode-option">
+                        <input type="radio" name="mode" value="all"{% if red_mode == "all" %} checked{% endif %}>
+                        <span>
+                            <strong>全部出现</strong>
+                            <small>原规则：所选红球全部出现在同一期即记 1 次命中。</small>
+                        </span>
+                    </label>
+                </div>
+            </fieldset>
+
+            <fieldset class="field">
                 <legend class="field__label">红区选号 <span class="count-badge" id="red-count">已选 0/6</span></legend>
-                <p class="field__help">选择 1–6 个红球。所选红球全部出现在同一期开奖中，该期记 1 次命中。</p>
+                <p class="field__help">
+                    {% if red_mode == "adjacent" %}
+                        相邻模式：选择 1–6 个红球，1 个时只要出现即命中，6 个时须与当期完全一致。示例：选 10、22、33 时，02 05 08 10 22 33 命中；02 10 22 30 32 33 与 01 10 15 22 30 33 不中。选 10、22 时 02 10 22 30 32 33 命中。
+                    {% else %}
+                        全部出现模式：选择 1–6 个红球，所选红球全部出现在同一期开奖中，该期记 1 次命中。
+                    {% endif %}
+                </p>
                 <div class="balls">
                     {% for r in red_range %}
                         <label class="ball ball--red">
@@ -560,7 +614,7 @@
                                 <span class="hit-count__unit">次命中</span>
                             </div>
                         </header>
-                        <p class="result-card__rule">命中规则：所选红球全部出现在同一期。统计范围 {{ scope }}，按最新一期在前排列。</p>
+                        <p class="result-card__rule">当前模式：<strong>{{ red_result.mode_label }}模式</strong>。命中规则：{{ red_result.rule }}。统计范围 {{ scope }}，按最新一期在前排列。</p>
                         {% if red_result.hits %}
                             <div class="table-wrap{% if red_result.hits|length > 30 %} table-wrap--scroll{% endif %}">
                                 <table class="hits">

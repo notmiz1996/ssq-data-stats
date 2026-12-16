@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
 
-MIN_ISSUE = "2024001"
+MIN_ISSUE = "2013001"
 RED_COUNT = 6
 RED_MIN = 1
 RED_MAX = 33
@@ -80,7 +80,7 @@ class Draw(models.Model):
         errors: dict[str, str] = {}
         issue = (self.issue or "").strip()
         if not ISSUE_PATTERN.fullmatch(issue):
-            errors["issue"] = "期号必须为 7 位数字，例如 2024001。"
+            errors["issue"] = "期号必须为 7 位数字，例如 2013001。"
         elif issue < MIN_ISSUE:
             errors["issue"] = f"期号不能早于 {MIN_ISSUE}。"
 
