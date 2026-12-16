@@ -11,12 +11,15 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 from datetime import timedelta
 from functools import wraps
 from urllib.parse import urlsplit, urlunsplit
 
 from django.conf import settings
+from django.contrib.sessions.backends.db import SessionStore
+from django.contrib.sessions.models import Session
 from django.shortcuts import redirect
 from django.utils import timezone
 
@@ -58,6 +61,11 @@ def _token_state(record: LoginToken, now) -> str | None:
     if record.expires_at <= now:
         return TOKEN_EXPIRED
     return None
+
+
+def login_token_state(record: LoginToken, now=None) -> str | None:
+    """公开的 token 状态判定（管理后台列表等复用）；仍可用时返回 None。"""
+    return _token_state(record, now or timezone.now())
 
 
 def _find_login_token(raw_token: str) -> LoginToken | None:
@@ -107,6 +115,20 @@ def consume_login_token(raw_token: str, now=None) -> str:
     return _token_state(record, now) or TOKEN_INVALID
 
 
+def configured_base_url() -> str:
+    """读取配置的登录链接基础 URL（绝不从请求 Host 推断）。
+
+    优先级：环境变量 LOGIN_BASE_URL、PUBLIC_BASE_URL、settings.LOGIN_BASE_URL。
+    每次调用都会重新读取环境变量，方便部署时覆盖和测试；未配置时返回空字符串。
+    """
+    return str(
+        os.environ.get("LOGIN_BASE_URL")
+        or os.environ.get("PUBLIC_BASE_URL")
+        or getattr(settings, "LOGIN_BASE_URL", "")
+        or ""
+    ).strip()
+
+
 def normalize_base_url(raw_base_url: str) -> str:
     """校验并规范化登录链接基址（来自参数或环境变量，不硬编码主机）。"""
     raw_base_url = str(raw_base_url or "").strip()
@@ -137,6 +159,41 @@ def establish_login_session(request) -> None:
 
 def is_logged_in(request) -> bool:
     return bool(request.session.get(SESSION_KEY))
+
+
+def revoke_all_access(preserve_session_key: str | None = None) -> tuple[int, int]:
+    """撤销所有未使用链接，并注销通过登录链接建立的应用登录会话。
+
+    返回 ``(撤销的未使用链接数, 被注销应用登录态的会话数)``。
+
+    - 只带应用登录标记的会话整条删除（与 ``revoke_access`` 命令原行为一致）；
+    - 同时带 Django 用户登录（例如 admin，``_auth_user_id``）的会话只移除应用
+      登录标记、保留其 admin 登录，避免撤销应用访问顺带把管理员登出；
+    - ``preserve_session_key`` 是当前正在处理的请求会话，永不整条删除。
+    """
+    now = timezone.now()
+    revoked = LoginToken.objects.filter(
+        used_at__isnull=True, revoked_at__isnull=True
+    ).update(revoked_at=now)
+
+    logged_out = 0
+    # 先取出再处理，避免一边遍历一边删除/改写会话时漏项。
+    for session in list(Session.objects.all()):
+        try:
+            data = session.get_decoded()
+        except Exception:
+            # 损坏或无法解码的会话不参与撤销，避免误删其他系统会话。
+            continue
+        if not data.get(SESSION_KEY):
+            continue
+        logged_out += 1
+        if session.session_key == preserve_session_key or data.get("_auth_user_id"):
+            data.pop(SESSION_KEY, None)
+            session.session_data = SessionStore().encode(data)
+            session.save(update_fields=["session_data"])
+        else:
+            session.delete()
+    return revoked, logged_out
 
 
 def lottery_login_required(view_func):

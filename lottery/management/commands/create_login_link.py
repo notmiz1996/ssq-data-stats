@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from django.conf import settings
@@ -11,6 +10,7 @@ from django.utils import timezone
 
 from lottery.access import (
     build_login_url,
+    configured_base_url,
     generate_login_token,
     normalize_base_url,
 )
@@ -49,12 +49,8 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        base_url = (
-            options["base_url"]
-            or os.environ.get("LOGIN_BASE_URL")
-            or os.environ.get("PUBLIC_BASE_URL")
-            or getattr(settings, "LOGIN_BASE_URL", "")
-        )
+        # 与 Django admin 生成入口共用同一份基础 URL 解析逻辑。
+        base_url = options["base_url"] or configured_base_url()
         if not str(base_url).strip():
             raise CommandError(
                 "缺少登录链接基础 URL：请使用 --base-url，"

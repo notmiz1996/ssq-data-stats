@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from django.contrib.sessions.models import Session
 from django.core.management.base import BaseCommand
-from django.utils import timezone
 
-from lottery.access import SESSION_KEY
-from lottery.models import LoginToken
+from lottery.access import revoke_all_access
 
 
 class Command(BaseCommand):
@@ -17,24 +14,9 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args, **options):
-        now = timezone.now()
-        revoked = LoginToken.objects.filter(
-            used_at__isnull=True, revoked_at__isnull=True
-        ).update(revoked_at=now)
-
-        lottery_session_keys: list[str] = []
-        for session in Session.objects.all().iterator():
-            try:
-                data = session.get_decoded()
-            except Exception:
-                # 损坏或无法解码的会话不参与撤销，避免误删其他系统会话。
-                continue
-            if data.get(SESSION_KEY):
-                lottery_session_keys.append(session.session_key)
-        if lottery_session_keys:
-            Session.objects.filter(session_key__in=lottery_session_keys).delete()
+        revoked, logged_out = revoke_all_access()
 
         self.stdout.write(
             f"已撤销未使用的登录链接 {revoked} 条，"
-            f"已注销已登录设备会话 {len(lottery_session_keys)} 个。"
+            f"已注销已登录设备会话 {logged_out} 个。"
         )
