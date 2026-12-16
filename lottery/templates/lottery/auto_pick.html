@@ -154,6 +154,8 @@
         .btn--primary:hover { background: #2a3646; }
         .btn--ghost { background: transparent; color: var(--muted); font-weight: 500; }
         .btn--ghost:hover { color: var(--ink); background: #eef1f5; }
+        .btn--secondary { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
+        .btn--secondary:hover { background: #f4f6f9; border-color: var(--ink); }
 
         .filter-card { padding: 24px; }
 
@@ -327,6 +329,24 @@
             line-height: 1.2;
             font-variant-numeric: tabular-nums;
         }
+
+        .result-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .copy-feedback {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--success-text);
+        }
+
+        .copy-feedback--error { color: var(--error-text); }
+
+        .copy-payload { display: none; }
 
         .result-note { margin: 16px 0 0; }
 
@@ -604,6 +624,12 @@
                         <strong>{{ result.amount }} 元</strong>
                     </div>
                 </div>
+                <div class="result-toolbar">
+                    <button type="button" class="btn btn--secondary" id="copy-results" data-label="复制号码">复制号码</button>
+                    <span class="copy-feedback" id="copy-feedback" role="status" aria-live="polite"></span>
+                </div>
+                <textarea class="copy-payload" id="copy-payload" readonly hidden aria-hidden="true" tabindex="-1">{% for ticket in result.tickets %}{% for n in ticket.0 %}{{ n|stringformat:"02d" }} {% endfor %}+ {{ ticket.1|stringformat:"02d" }}{% if not forloop.last %}
+{% endif %}{% endfor %}</textarea>
                 {% if result.note %}<div class="alert alert--hint result-note">{{ result.note }}</div>{% endif %}
                 <div class="table-wrap table-wrap--scroll">
                     <table class="tickets">
@@ -684,6 +710,92 @@
 
         radios.forEach(function (radio) { radio.addEventListener('change', showPanel); });
         showPanel();
+
+        var copyButton = document.getElementById('copy-results');
+        if (copyButton) {
+            var copyPayload = document.getElementById('copy-payload');
+            var copyFeedback = document.getElementById('copy-feedback');
+            var copyLabel = copyButton.getAttribute('data-label') || copyButton.textContent;
+            var copyResetTimer = null;
+
+            // Clipboard API 不可用或失败时的兼容回退：临时 textarea + execCommand('copy')。
+            function legacyCopy(text) {
+                var helper = document.createElement('textarea');
+                helper.value = text;
+                helper.setAttribute('readonly', '');
+                helper.setAttribute('aria-hidden', 'true');
+                helper.style.position = 'fixed';
+                helper.style.top = '0';
+                helper.style.left = '-9999px';
+                helper.style.opacity = '0';
+                document.body.appendChild(helper);
+                var active = document.activeElement;
+                var copied = false;
+                try {
+                    helper.focus();
+                    helper.select();
+                    helper.setSelectionRange(0, helper.value.length);
+                    copied = document.execCommand('copy');
+                } catch (error) {
+                    copied = false;
+                }
+                document.body.removeChild(helper);
+                if (active && typeof active.focus === 'function') { active.focus(); }
+                return copied;
+            }
+
+            function writeClipboard(text) {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    try {
+                        return navigator.clipboard.writeText(text).then(
+                            function () { return true; },
+                            function () { return legacyCopy(text); }
+                        );
+                    } catch (error) {
+                        return Promise.resolve(legacyCopy(text));
+                    }
+                }
+                return Promise.resolve(legacyCopy(text));
+            }
+
+            function showCopyFeedback(copied, count) {
+                window.clearTimeout(copyResetTimer);
+                if (copied) {
+                    copyButton.textContent = '已复制 ' + count + ' 注';
+                    if (copyFeedback) {
+                        copyFeedback.textContent = '已复制 ' + count + ' 注，可直接粘贴。';
+                        copyFeedback.classList.remove('copy-feedback--error');
+                    }
+                } else {
+                    copyButton.textContent = '复制失败';
+                    if (copyFeedback) {
+                        copyFeedback.textContent = '复制失败，请手动选择号码后复制。';
+                        copyFeedback.classList.add('copy-feedback--error');
+                    }
+                }
+                copyResetTimer = window.setTimeout(function () {
+                    copyButton.textContent = copyLabel;
+                    if (copyFeedback) {
+                        copyFeedback.textContent = '';
+                        copyFeedback.classList.remove('copy-feedback--error');
+                    }
+                }, 2500);
+            }
+
+            copyButton.addEventListener('click', function (event) {
+                event.preventDefault();
+                var text = copyPayload ? String(copyPayload.value || '') : '';
+                if (!text) {
+                    showCopyFeedback(false, 0);
+                    return;
+                }
+                var count = text.split('\n').length;
+                writeClipboard(text).then(
+                    function (copied) { showCopyFeedback(copied, count); },
+                    function () { showCopyFeedback(false, count); }
+                );
+            });
+        }
     })();
 </script>
 </body>

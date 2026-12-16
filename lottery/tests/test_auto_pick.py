@@ -1,4 +1,6 @@
+import html
 import random
+import re
 from itertools import combinations
 from unittest.mock import Mock, patch
 
@@ -59,6 +61,52 @@ def assert_cover_guarantee(test, pool, tickets, level):
             for ticket_mask in ticket_masks
         )
         test.assertTrue(covered, f"开奖子集 {world} 未被覆盖")
+
+
+COPY_LINE_RE = re.compile(r"^\d{2}(?: \d{2}){5} \+ \d{2}$")
+
+
+def copy_payload(response):
+    """读取结果区隐藏 textarea 中暴露的复制文本（不依赖浏览器）。"""
+    body = response.content.decode(response.charset)
+    match = re.search(
+        r'<textarea[^>]*\bid="copy-payload"[^>]*>(.*?)</textarea>',
+        body,
+        re.DOTALL,
+    )
+    if match is None:
+        raise AssertionError("页面缺少 id=copy-payload 的隐藏复制文本节点")
+    return html.unescape(match.group(1))
+
+
+def displayed_tickets(response):
+    """按表格行顺序解析页面展示的号码，用于核对复制文本顺序。"""
+    body = response.content.decode(response.charset)
+    table_body = body.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    tickets = []
+    for row in re.findall(r"<tr>(.*?)</tr>", table_body, re.DOTALL):
+        reds = tuple(
+            int(number)
+            for number in re.findall(
+                r'mini-ball mini-ball--red">(\d{2})<', row
+            )
+        )
+        blue_match = re.search(
+            r'mini-ball mini-ball--blue">(\d{2})<', row
+        )
+        if blue_match is None:
+            raise AssertionError("结果行缺少蓝球")
+        tickets.append((reds, int(blue_match.group(1))))
+    return tickets
+
+
+def expected_copy_text(tickets):
+    return "\n".join(
+        "{} + {:02d}".format(
+            " ".join(f"{number:02d}" for number in reds), blue
+        )
+        for reds, blue in tickets
+    )
 
 
 class PickerRandomTests(SimpleTestCase):
@@ -588,3 +636,108 @@ class AutoPickViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "选号结果")
         self.assertContains(response, "开始选号")
+
+    # ---------- 复制号码 ----------
+
+    def test_copy_button_and_payload_only_appear_when_result_exists(self):
+        response = self.client.get("/auto/")
+        self.assertNotContains(response, "复制号码")
+        self.assertNotContains(response, 'id="copy-results"')
+        self.assertNotContains(response, 'id="copy-payload"')
+
+        error_response = self.post_auto({"method": "random", "random_count": "0"})
+        self.assertTrue(error_response.context["errors"])
+        self.assertNotContains(error_response, "复制号码")
+        self.assertNotContains(error_response, 'id="copy-results"')
+        self.assertNotContains(error_response, 'id="copy-payload"')
+
+        ok_response = self.post_auto({"method": "random", "random_count": "3"})
+        self.assertIsNotNone(ok_response.context["result"])
+        self.assertContains(ok_response, "复制号码")
+        self.assertContains(ok_response, 'id="copy-results"')
+        self.assertContains(ok_response, 'id="copy-payload"')
+        self.assertContains(ok_response, '<button type="button"')
+        self.assertContains(
+            ok_response, 'readonly hidden aria-hidden="true"'
+        )
+        body = ok_response.content.decode()
+        self.assertEqual(body.count('id="copy-results"'), 1)
+        self.assertEqual(body.count('id="copy-payload"'), 1)
+        # 按钮位于结果区内、表单之外，点击不会触发表单提交或跳转。
+        self.assertLess(body.index("</form>"), body.index('id="copy-results"'))
+
+    def test_copy_payload_matches_current_result_for_all_five_methods(self):
+        cases = [
+            {
+                "method": "random",
+                "random_red": ["10", "13", "25"],
+                "random_count": "12",
+            },
+            {
+                "method": "dantuo",
+                "dan": ["01"],
+                "tuo": ["02", "03", "04", "05", "06", "07"],
+            },
+            {
+                "method": "duplex",
+                "duplex_red": [f"{n:02d}" for n in range(1, 8)],
+            },
+            {
+                "method": "cover4",
+                "pool_red": [f"{n:02d}" for n in range(1, 8)],
+            },
+            {
+                "method": "cover5",
+                "pool_red": [f"{n:02d}" for n in range(1, 8)],
+            },
+        ]
+        for data in cases:
+            with self.subTest(method=data["method"]):
+                response = self.post_auto(data)
+                self.assertEqual(response.status_code, 200)
+                result = response.context["result"]
+                self.assertIsNotNone(result)
+                payload = copy_payload(response)
+                lines = payload.split("\n")
+                self.assertEqual(len(lines), result.count)
+                for line in lines:
+                    self.assertRegex(line, COPY_LINE_RE)
+                    red_text, blue_text = line.split(" + ")
+                    reds = [int(number) for number in red_text.split(" ")]
+                    self.assertEqual(reds, sorted(reds))
+                    self.assertEqual(len(set(reds)), 6)
+                    self.assertTrue(all(1 <= number <= 33 for number in reds))
+                    self.assertTrue(1 <= int(blue_text) <= 16)
+                self.assertEqual(payload, expected_copy_text(result.tickets))
+                # 页面表格行顺序与结果数据、复制文本三者完全一致。
+                self.assertEqual(
+                    tuple(displayed_tickets(response)), tuple(result.tickets)
+                )
+
+    def test_copy_payload_keeps_random_blues_and_last_ticket(self):
+        response = self.post_auto(
+            {"method": "random", "random_count": "50"}
+        )
+        result = response.context["result"]
+        payload = copy_payload(response)
+        expected = expected_copy_text(result.tickets)
+        lines = payload.split("\n")
+        self.assertEqual(payload, expected)
+        self.assertEqual(len(lines), 50)
+        self.assertEqual(lines[-1], expected.split("\n")[-1])
+        # 未指定蓝球时每注随机蓝球应体现在复制文本中。
+        copied_blues = [line.rsplit(" ", 1)[1] for line in lines]
+        self.assertEqual(
+            copied_blues, [f"{blue:02d}" for _reds, blue in result.tickets]
+        )
+
+    def test_copy_script_uses_clipboard_api_with_legacy_fallback_and_feedback(self):
+        response = self.post_auto({"method": "random", "random_count": "2"})
+        body = response.content.decode()
+        self.assertIn("navigator.clipboard", body)
+        self.assertIn("writeText", body)
+        self.assertIn("document.execCommand('copy')", body)
+        self.assertIn("已复制 ", body)
+        self.assertIn("复制失败", body)
+        self.assertIn("copy-feedback", body)
+        self.assertIn('aria-live="polite"', body)
