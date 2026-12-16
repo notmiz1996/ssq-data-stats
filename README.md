@@ -199,6 +199,7 @@ lottery/
   views.py                # 统计页（含相邻/全部出现模式）、自动选号页、输入校验、自动同步、手动更新
   urls.py                 # /、/auto/ 与 /refresh/
   admin.py                # Draw 管理后台注册
+  templates/lottery/base.html      # 共享布局、设计令牌与组件样式（两页共用）
   templates/lottery/index.html     # 统计页（选号、状态、命中明细）
   templates/lottery/auto_pick.html # 自动选号页（五种方法输入与结果）
   migrations/0001_initial.py
@@ -216,6 +217,7 @@ scripts/fetch_ssq.py      # 已有的离线抓取脚本（只读参考）
 - **为什么先抓取校验再事务写库**：确保接口异常、数据损坏时不会留下半套数据或破坏已有记录。
 - **为什么红球建成 6 个整数列**：便于数据库层 `CHECK` 约束保证“6 个不重复且升序的 01–33”，也让页面直接复用字段显示；同步解析时统一升序保存。
 - **同步是同步请求**：单用户本地工具足够简单；同步失败不会阻塞页面展示（捕获 `SyncError` 后继续渲染本地数据）。网络很差时页面最多等待 15 秒。
+- **界面样式**：统计页与自动选号页共用 `lottery/templates/lottery/base.html` 中的内联样式与 `:root` 设计令牌（颜色/字阶/间距/圆角/阴影），不引入 Tailwind、UI 库、CDN、外部字体或构建步骤；红蓝球语义色、对比度、焦点环、空状态/错误/复制反馈与 375px 响应式均在该文件统一维护，改样式只需改这一处。
 - **本地开发配置**：`DEBUG` 默认开启，SQLite 文件为根目录 `db.sqlite3`（已被 `.gitignore` 忽略）。可用环境变量 `DJANGO_DEBUG=0`、`DJANGO_SECRET_KEY`、`DJANGO_ALLOWED_HOSTS` 覆盖；本项目面向本机单用户，不建议直接暴露到公网。
 - **Django 管理后台**：`/admin/` 已保留用于查看入库数据，需要先 `python manage.py createsuperuser`；首页无需登录。
 - **自动选号独立于开奖数据**：自动选号视图不调用同步逻辑、不查询 `Draw`，因此不会因网络或本地数据缺失而不可用；「自动选号」与「统计」只是同一应用的两个页面。
