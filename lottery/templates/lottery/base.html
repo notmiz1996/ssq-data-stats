@@ -987,6 +987,33 @@
             line-height: 1.75;
         }
 
+        /* ===== 登录说明与失效提示：大字号、高对比，错误同时用图标与文字表达 ===== */
+        .auth-card { padding: var(--space-6); }
+        .auth-card .section-title { margin-bottom: var(--space-3); }
+        .auth-card p {
+            max-width: var(--measure);
+            margin: var(--space-3) 0 0;
+            color: var(--color-text-2);
+            font-size: var(--text-lg);
+            line-height: 1.7;
+        }
+        .auth-steps {
+            margin: var(--space-3) 0 0;
+            padding-left: var(--space-5);
+            color: var(--color-text);
+            font-size: var(--text-lg);
+            line-height: 1.8;
+        }
+        .auth-steps li + li { margin-top: var(--space-2); }
+        .auth-card .auth-note {
+            margin-top: var(--space-4);
+            color: var(--color-text-2);
+            font-size: var(--text-base);
+            line-height: 1.75;
+        }
+        .auth-card .auth-actions { margin-top: var(--space-5); }
+        .auth-card .alert { font-size: var(--text-base); }
+
         /* ===== 响应式：同一套内容在 375px 重排，而不是缩放桌面 ===== */
         @media (max-width: 560px) {
             .page { padding: var(--space-5) var(--space-4) var(--space-7); }
@@ -1002,6 +1029,7 @@
             .data-bar .btn { width: 100%; }
 
             .filter-card { padding: var(--space-5) var(--space-4); }
+            .auth-card { padding: var(--space-5) var(--space-4); }
             .result-card { padding: var(--space-4); }
 
             .result-card__head { gap: var(--space-2); }
@@ -1049,10 +1077,12 @@
             </svg>
             <span>双色球</span>
         </a>
+        {% if request.session.lottery_authenticated %}
         <nav class="top-nav" aria-label="页面导航">
             <a class="top-nav__link" href="{% url 'lottery:index' %}"{% block nav_stats %}{% endblock %}>统计</a>
             <a class="top-nav__link" href="{% url 'lottery:auto_pick' %}"{% block nav_auto %}{% endblock %}>自动选号</a>
         </nav>
+        {% endif %}
     </div>
 </header>
 

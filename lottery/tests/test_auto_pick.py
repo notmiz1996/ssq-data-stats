@@ -22,6 +22,7 @@ from lottery.picker import (
     generate_duplex,
     generate_random,
 )
+from lottery.tests.helpers import login_test_client
 
 
 def assert_valid_tickets(test, tickets, max_tickets=MAX_TICKETS):
@@ -316,6 +317,8 @@ class AutoPickViewTests(TestCase):
         self.sync_patcher = patch("lottery.views.sync_draws", self.sync_mock)
         self.sync_patcher.start()
         self.addCleanup(self.sync_patcher.stop)
+        # g-006：受保护页面改用已登录 client 访问；原有断言保持不变。
+        login_test_client(self.client)
 
     def post_auto(self, data):
         return self.client.post("/auto/", data)
