@@ -1,0 +1,5 @@
+﻿# dsh-graph 看板数据（由插件独立管理，不纳入父仓库 Git）
+.dsh-graph/
+
+# 主管工作树
+.worktrees/
