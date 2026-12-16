@@ -17,6 +17,7 @@ from .access import (
     TOKEN_USED,
     consume_login_token,
     establish_login_session,
+    inspect_login_token,
     lottery_login_required,
 )
 from .models import BLUE_MAX, BLUE_MIN, MIN_ISSUE, RED_MAX, RED_MIN, Draw
@@ -209,14 +210,7 @@ def login_help(request):
     return render(request, "lottery/login_help.html")
 
 
-def login_enter(request, token):
-    """一次性登录入口：校验并原子消费 token，成功后建立长期会话并跳转首页。"""
-    result = consume_login_token(token)
-    if result == TOKEN_OK:
-        establish_login_session(request)
-        # 302 跳转到首页，地址栏不再保留 /enter/<token>/。
-        return redirect("lottery:index")
-
+def _login_failure_response(request, result: str):
     title, message = LOGIN_FAILURE_MESSAGES.get(
         result, LOGIN_FAILURE_MESSAGES[TOKEN_INVALID]
     )
@@ -225,6 +219,27 @@ def login_enter(request, token):
         "lottery/login_message.html",
         {"title": title, "message": message},
     )
+
+
+@require_http_methods(["GET", "POST"])
+def login_enter(request, token):
+    """一次性登录入口。
+
+    GET 只展示确认页（非消费性校验），避免微信/短信/安全软件预览把链接用掉；
+    用户点击“点击登录”后 POST 才原子消费 token、建立长期会话并跳转首页。
+    """
+    if request.method == "GET":
+        result = inspect_login_token(token)
+        if result != TOKEN_OK:
+            return _login_failure_response(request, result)
+        return render(request, "lottery/login_confirm.html")
+
+    result = consume_login_token(token)
+    if result != TOKEN_OK:
+        return _login_failure_response(request, result)
+    establish_login_session(request)
+    # 302 跳转到首页，地址栏不再保留 /enter/<token>/。
+    return redirect("lottery:index")
 
 
 @lottery_login_required

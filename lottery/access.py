@@ -3,8 +3,9 @@
 安全约定：
 - 原始 token 由 secrets 生成（32 字节熵），只在生成命令输出中出现；
 - 数据库只保存 SHA-256 哈希，token_hash 有唯一约束；
-- 消费使用 ``used_at__isnull`` / ``revoked_at__isnull`` / ``expires_at__gt``
-  的条件 UPDATE，影响行数为 1 才算成功，防止并发重复使用。
+- 打开链接（GET）只做非消费性校验，点击确认（POST）才用
+  ``used_at__isnull`` / ``revoked_at__isnull`` / ``expires_at__gt`` 的条件
+  UPDATE 原子消费，影响行数为 1 才算成功，防止预览/并发重复使用。
 """
 
 from __future__ import annotations
@@ -59,15 +60,30 @@ def _token_state(record: LoginToken, now) -> str | None:
     return None
 
 
-def consume_login_token(raw_token: str, now=None) -> str:
-    """原子消费一次性 token，返回 TOKEN_* 结果。"""
+def _find_login_token(raw_token: str) -> LoginToken | None:
     raw_token = str(raw_token or "").strip()
     if not raw_token:
+        return None
+    return LoginToken.objects.filter(token_hash=hash_login_token(raw_token)).first()
+
+
+def inspect_login_token(raw_token: str, now=None) -> str:
+    """非消费性校验 token，返回 TOKEN_OK 或 TOKEN_* 失效原因。
+
+    GET 确认页使用本函数：只读数据库，不更新 used_at、不建立会话，
+    因此聊天软件预览、邮件扫描器等提前打开链接也不会把一次性链接用掉。
+    """
+    record = _find_login_token(raw_token)
+    if record is None:
         return TOKEN_INVALID
     now = now or timezone.now()
-    record = LoginToken.objects.filter(
-        token_hash=hash_login_token(raw_token)
-    ).first()
+    return _token_state(record, now) or TOKEN_OK
+
+
+def consume_login_token(raw_token: str, now=None) -> str:
+    """原子消费一次性 token，返回 TOKEN_* 结果。"""
+    now = now or timezone.now()
+    record = _find_login_token(raw_token)
     if record is None:
         return TOKEN_INVALID
 

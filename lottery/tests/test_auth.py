@@ -35,6 +35,7 @@ from lottery.access import (
     consume_login_token,
     generate_login_token,
     hash_login_token,
+    inspect_login_token,
 )
 from lottery.models import LoginToken
 from lottery.qr import QRCodeError
@@ -117,6 +118,26 @@ class LoginTokenModelTests(TestCase):
         expired.save(update_fields=["expires_at"])
         self.assertEqual(consume_login_token(expired_raw), TOKEN_EXPIRED)
 
+    def test_inspect_does_not_consume_and_reports_states(self):
+        raw_token, record = generate_login_token()
+        self.assertEqual(inspect_login_token(raw_token), TOKEN_OK)
+        record.refresh_from_db()
+        self.assertIsNone(record.used_at)
+        self.assertEqual(inspect_login_token("not-a-token"), TOKEN_INVALID)
+
+        record.expires_at = timezone.now() - timedelta(seconds=1)
+        record.save(update_fields=["expires_at"])
+        self.assertEqual(inspect_login_token(raw_token), TOKEN_EXPIRED)
+
+        raw_revoked, revoked = generate_login_token()
+        revoked.revoked_at = timezone.now()
+        revoked.save(update_fields=["revoked_at"])
+        self.assertEqual(inspect_login_token(raw_revoked), TOKEN_REVOKED)
+
+        raw_used, used = generate_login_token()
+        self.assertEqual(consume_login_token(raw_used), TOKEN_OK)
+        self.assertEqual(inspect_login_token(raw_used), TOKEN_USED)
+
     def test_build_login_url_uses_base_and_normalizes(self):
         self.assertEqual(
             build_login_url("https://example.com/", "abc"),
@@ -190,10 +211,11 @@ class CreateLoginLinkCommandTests(TestCase):
         self.assertEqual(record.token_hash, hash_login_token(token))
         expires = timezone.localtime(record.expires_at).strftime("%Y-%m-%d %H:%M:%S")
         self.assertIn(expires, output)
-        # 生成出的 URL 可直接走登录入口。
+        # 生成出的 URL 可直接打开登录确认页。
         response = self.client.get(urlparse(url).path)
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "lottery/login_confirm.html")
+        self.assertContains(response, "点击登录")
 
     def test_base_url_comes_from_environment_without_hardcoding(self):
         for env_name in ("LOGIN_BASE_URL", "PUBLIC_BASE_URL"):
@@ -239,11 +261,14 @@ class CreateLoginLinkCommandTests(TestCase):
         self.assertNotEqual(url1, url2)
         self.assertNotEqual(extract_token(url1), extract_token(url2))
         self.assertEqual(LoginToken.objects.count(), 2)
-        # 两条链接都可用。
+        # 两条链接都可用：打开确认页后点击登录均可成功。
         for url in (url1, url2):
             with self.subTest(url=url):
-                response = Client().get(urlparse(url).path)
+                client = Client()
+                self.assertEqual(client.get(urlparse(url).path).status_code, 200)
+                response = client.post(urlparse(url).path)
                 self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], "/")
 
     def test_ttl_hours_option(self):
         out = io.StringIO()
@@ -282,9 +307,12 @@ class CreateLoginLinkCommandTests(TestCase):
             # 负向对照：URL 如果多一个字符，二维码文件应不同。
             self.assertNotEqual(png, make_png_bytes(url + "x"))
             self.assertIn(str(qr_path.resolve()), output)
-            # 二维码里编码的 URL 就是可用的登录入口。
-            response = Client().get(urlparse(url).path)
+            # 二维码里编码的 URL 打开的是确认页，点击登录后才会消费 token。
+            client = Client()
+            self.assertEqual(client.get(urlparse(url).path).status_code, 200)
+            response = client.post(urlparse(url).path)
             self.assertEqual(response.status_code, 302)
+            self.assertEqual(response["Location"], "/")
 
     def test_qr_svg_content_matches_full_login_url(self):
         with TemporaryDirectory() as tmp:
@@ -339,10 +367,41 @@ class CreateLoginLinkCommandTests(TestCase):
 
 
 class LoginFlowTests(TestCase):
-    @override_settings(DEBUG=True)
-    def test_valid_link_logs_in_atomically_redirects_and_sets_long_cookie(self):
+    def test_valid_link_get_shows_confirmation_without_consuming_or_authenticating(self):
         raw_token, record = generate_login_token()
         response = self.client.get(f"/enter/{raw_token}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "lottery/login_confirm.html")
+        self.assertContains(response, "点击下方按钮登录")
+        self.assertContains(response, "点击登录")
+        self.assertContains(response, '<form method="post" action=""')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertNotContains(response, raw_token)
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
+        self.assertFalse(self.client.session.get(SESSION_KEY))
+
+        record.refresh_from_db()
+        self.assertIsNone(record.used_at)
+        # 预览/扫描器可能反复 GET：多次打开确认页都不消耗链接。
+        for _ in range(3):
+            again = Client().get(f"/enter/{raw_token}/")
+            self.assertEqual(again.status_code, 200)
+            self.assertTemplateUsed(again, "lottery/login_confirm.html")
+        record.refresh_from_db()
+        self.assertIsNone(record.used_at)
+
+        # 之后点击确认仍可正常登录。
+        client = Client()
+        self.assertEqual(client.get(f"/enter/{raw_token}/").status_code, 200)
+        response = client.post(f"/enter/{raw_token}/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+
+    @override_settings(DEBUG=True)
+    def test_confirm_post_logs_in_atomically_redirects_and_sets_long_cookie(self):
+        raw_token, record = generate_login_token()
+        self.assertEqual(self.client.get(f"/enter/{raw_token}/").status_code, 200)
+        response = self.client.post(f"/enter/{raw_token}/")
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/")
         record.refresh_from_db()
@@ -358,10 +417,11 @@ class LoginFlowTests(TestCase):
         self.assertFalse(bool(cookie["secure"]))
         self.assertGreaterEqual(int(cookie["max-age"]), (365 * 24 * 3600) - 5)
 
-    def test_following_login_lands_on_home_without_token_in_location(self):
+    def test_following_confirm_post_lands_on_home_without_token_in_location(self):
         raw_token, _record = generate_login_token()
+        self.assertEqual(self.client.get(f"/enter/{raw_token}/").status_code, 200)
         with patch("lottery.views.sync_draws", return_value=None):
-            response = self.client.get(f"/enter/{raw_token}/", follow=True)
+            response = self.client.post(f"/enter/{raw_token}/", follow=True)
         self.assertEqual(response.redirect_chain, [("/", 302)])
         self.assertContains(response, "开奖数据与选号命中统计")
         # 最终首页地址不含 token；重定向链的唯一 Location 是 "/"。
@@ -370,7 +430,8 @@ class LoginFlowTests(TestCase):
     @override_settings(DEBUG=False)
     def test_secure_cookie_in_production_debug_off(self):
         raw_token, _record = generate_login_token()
-        response = self.client.get(f"/enter/{raw_token}/")
+        self.assertEqual(self.client.get(f"/enter/{raw_token}/").status_code, 200)
+        response = self.client.post(f"/enter/{raw_token}/")
         cookie = response.cookies[settings.SESSION_COOKIE_NAME]
         self.assertTrue(bool(cookie["secure"]))
         self.assertTrue(cookie["httponly"])
@@ -379,7 +440,8 @@ class LoginFlowTests(TestCase):
     @override_settings(DEBUG=True, SESSION_COOKIE_SECURE=True)
     def test_secure_cookie_with_explicit_secure_switch(self):
         raw_token, _record = generate_login_token()
-        response = self.client.get(f"/enter/{raw_token}/")
+        self.assertEqual(self.client.get(f"/enter/{raw_token}/").status_code, 200)
+        response = self.client.post(f"/enter/{raw_token}/")
         self.assertTrue(bool(response.cookies[settings.SESSION_COOKIE_NAME]["secure"]))
 
     def test_session_cookie_security_settings(self):
@@ -389,12 +451,17 @@ class LoginFlowTests(TestCase):
     def test_second_use_of_same_link_fails_on_another_device(self):
         raw_token, _record = generate_login_token()
         first = Client()
-        self.assertEqual(first.get(f"/enter/{raw_token}/").status_code, 302)
+        self.assertEqual(first.get(f"/enter/{raw_token}/").status_code, 200)
+        self.assertEqual(first.post(f"/enter/{raw_token}/").status_code, 302)
 
         second = Client()
-        response = second.get(f"/enter/{raw_token}/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "登录链接已使用")
+        get_response = second.get(f"/enter/{raw_token}/")
+        self.assertEqual(get_response.status_code, 200)
+        self.assertContains(get_response, "登录链接已使用")
+        self.assertFalse(second.session.get(SESSION_KEY))
+        post_response = second.post(f"/enter/{raw_token}/")
+        self.assertEqual(post_response.status_code, 200)
+        self.assertContains(post_response, "登录链接已使用")
         self.assertFalse(second.session.get(SESSION_KEY))
 
     def test_expired_used_revoked_and_invalid_links_show_friendly_message(self):
@@ -406,7 +473,9 @@ class LoginFlowTests(TestCase):
         cases.append((expired_raw, "登录链接已过期"))
 
         used_raw, _used = generate_login_token()
-        self.assertEqual(Client().get(f"/enter/{used_raw}/").status_code, 302)
+        first = Client()
+        self.assertEqual(first.get(f"/enter/{used_raw}/").status_code, 200)
+        self.assertEqual(first.post(f"/enter/{used_raw}/").status_code, 302)
         cases.append((used_raw, "登录链接已使用"))
 
         revoked_raw, revoked = generate_login_token()
@@ -417,20 +486,29 @@ class LoginFlowTests(TestCase):
         cases.append(("definitely-not-a-real-token-000000", "登录链接无效"))
 
         for raw_token, expected in cases:
-            with self.subTest(expected=expected):
-                client = Client()
-                response = client.get(f"/enter/{raw_token}/")
-                self.assertEqual(response.status_code, 200)
-                self.assertTemplateUsed(response, "lottery/login_message.html")
-                self.assertContains(response, expected)
-                self.assertContains(response, "请让家人重新生成")
-                self.assertFalse(client.session.get(SESSION_KEY))
-                self.assertNotContains(response, raw_token)
-                self.assertNotContains(response, "开奖数据与选号命中统计")
+            for method in ("get", "post"):
+                with self.subTest(expected=expected, method=method):
+                    client = Client()
+                    response = getattr(client, method)(f"/enter/{raw_token}/")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTemplateUsed(response, "lottery/login_message.html")
+                    self.assertContains(response, expected)
+                    self.assertContains(response, "请让家人重新生成")
+                    self.assertFalse(client.session.get(SESSION_KEY))
+                    self.assertNotContains(response, raw_token)
+                    self.assertNotContains(response, "开奖数据与选号命中统计")
 
     def test_login_responses_have_security_headers(self):
         raw_token, _record = generate_login_token()
         response = self.client.get(f"/enter/{raw_token}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "lottery/login_confirm.html")
+        self.assertEqual(response["Referrer-Policy"], "no-referrer")
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(response["X-Robots-Tag"], "noindex")
+
+        response = self.client.post(f"/enter/{raw_token}/")
+        self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Referrer-Policy"], "no-referrer")
         self.assertEqual(response["Cache-Control"], "no-store")
         self.assertEqual(response["X-Robots-Tag"], "noindex")
@@ -444,10 +522,12 @@ class LoginFlowTests(TestCase):
 
     def test_login_failure_page_never_echoes_token(self):
         raw_token, _record = generate_login_token()
-        response = self.client.get(f"/enter/{raw_token}x/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "登录链接无效")
-        self.assertNotContains(response, raw_token)
+        for method in ("get", "post"):
+            with self.subTest(method=method):
+                response = getattr(Client(), method)(f"/enter/{raw_token}x/")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "登录链接无效")
+                self.assertNotContains(response, raw_token)
 
     def test_session_renews_to_365_days_on_each_visit(self):
         login_test_client(self.client)
@@ -460,13 +540,15 @@ class LoginFlowTests(TestCase):
         self.assertIn(settings.SESSION_COOKIE_NAME, response.cookies)
         self.assertGreater(self.client.session.get_expiry_age(), 364 * 24 * 3600)
 
-    def test_login_rotates_session_key(self):
+    def test_login_rotates_session_key_only_on_confirm_post(self):
         session = self.client.session
         session["pre_login_marker"] = "x"
         session.save()
         old_key = session.session_key
         raw_token, _record = generate_login_token()
-        self.assertEqual(self.client.get(f"/enter/{raw_token}/").status_code, 302)
+        self.assertEqual(self.client.get(f"/enter/{raw_token}/").status_code, 200)
+        self.assertEqual(self.client.session.session_key, old_key)
+        self.assertEqual(self.client.post(f"/enter/{raw_token}/").status_code, 302)
         self.assertNotEqual(self.client.session.session_key, old_key)
 
 
@@ -494,10 +576,36 @@ class AccessControlTests(TestCase):
         self.assertEqual(response.content, b"")
         sync.assert_not_called()
 
+    def test_enter_post_is_csrf_protected_and_works_when_logged_out_with_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        raw_token, record = generate_login_token()
+        path = f"/enter/{raw_token}/"
+
+        # 未登录且没有 CSRF token：POST 被拒，不消费 token、不建立会话。
+        response = client.post(path)
+        self.assertEqual(response.status_code, 403)
+        record.refresh_from_db()
+        self.assertIsNone(record.used_at)
+        self.assertFalse(client.session.get(SESSION_KEY))
+
+        # 先 GET 确认页拿到 CSRF token，再 POST 即可在未登录状态下完成登录。
+        self.assertEqual(client.get(path).status_code, 200)
+        csrf_token = client.cookies[settings.CSRF_COOKIE_NAME].value
+        response = client.post(path, {"csrfmiddlewaretoken": csrf_token})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+        record.refresh_from_db()
+        self.assertIsNotNone(record.used_at)
+
     def test_csrf_is_still_enforced_for_authenticated_posts(self):
         client = Client(enforce_csrf_checks=True)
         raw_token, _record = generate_login_token()
-        self.assertEqual(client.get(f"/enter/{raw_token}/").status_code, 302)
+        path = f"/enter/{raw_token}/"
+        self.assertEqual(client.get(path).status_code, 200)
+        csrf_token = client.cookies[settings.CSRF_COOKIE_NAME].value
+        self.assertEqual(
+            client.post(path, {"csrfmiddlewaretoken": csrf_token}).status_code, 302
+        )
         with patch("lottery.views.sync_draws") as sync:
             response = client.post("/refresh/")
         self.assertEqual(response.status_code, 403)
@@ -551,9 +659,11 @@ class RevokeAccessCommandTests(TestCase):
         used_raw, _used_record = generate_login_token()
         device_a = Client()
         device_b = Client()
-        self.assertEqual(device_a.get(f"/enter/{used_raw}/").status_code, 302)
+        self.assertEqual(device_a.get(f"/enter/{used_raw}/").status_code, 200)
+        self.assertEqual(device_a.post(f"/enter/{used_raw}/").status_code, 302)
         raw_b, _record_b = generate_login_token()
-        self.assertEqual(device_b.get(f"/enter/{raw_b}/").status_code, 302)
+        self.assertEqual(device_b.get(f"/enter/{raw_b}/").status_code, 200)
+        self.assertEqual(device_b.post(f"/enter/{raw_b}/").status_code, 302)
         self.assertEqual(Session.objects.count(), 2)
 
         out = io.StringIO()
@@ -567,10 +677,12 @@ class RevokeAccessCommandTests(TestCase):
                 response = client.get("/auto/")
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(response["Location"], "/login/")
-        # 未使用链接被撤销后，与无效/过期链接一样友好失败。
-        response = Client().get(f"/enter/{unused_raw}/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "登录链接已撤销")
+        # 未使用链接被撤销后，与无效/过期链接一样友好失败（GET 与 POST 均如此）。
+        for method in ("get", "post"):
+            with self.subTest(method=method):
+                response = getattr(Client(), method)(f"/enter/{unused_raw}/")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "登录链接已撤销")
         self.assertIn("已撤销未使用的登录链接 1 条", out.getvalue())
         self.assertIn("已注销已登录设备会话 2 个", out.getvalue())
 
@@ -592,14 +704,18 @@ class MultiDeviceTests(TestCase):
         raw_b, _record_b = generate_login_token()
         device_a = Client()
         device_b = Client()
-        self.assertEqual(device_a.get(f"/enter/{raw_a}/").status_code, 302)
-        self.assertEqual(device_b.get(f"/enter/{raw_b}/").status_code, 302)
+        self.assertEqual(device_a.get(f"/enter/{raw_a}/").status_code, 200)
+        self.assertEqual(device_a.post(f"/enter/{raw_a}/").status_code, 302)
+        self.assertEqual(device_b.get(f"/enter/{raw_b}/").status_code, 200)
+        self.assertEqual(device_b.post(f"/enter/{raw_b}/").status_code, 302)
         with patch("lottery.views.sync_draws", return_value=None):
             self.assertEqual(device_a.get("/").status_code, 200)
             self.assertEqual(device_b.get("/").status_code, 200)
-        # 换设备复用旧链接失败。
+        # 换设备复用旧链接失败（GET 与 POST 都提示已使用）。
         new_device = Client()
-        response = new_device.get(f"/enter/{raw_a}/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "登录链接已使用")
-        self.assertFalse(new_device.session.get(SESSION_KEY))
+        for method in ("get", "post"):
+            with self.subTest(method=method):
+                response = getattr(new_device, method)(f"/enter/{raw_a}/")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "登录链接已使用")
+                self.assertFalse(new_device.session.get(SESSION_KEY))
