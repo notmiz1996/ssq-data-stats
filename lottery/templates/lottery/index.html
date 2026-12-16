@@ -1,0 +1,686 @@
+{% comment %}
+设计约束简报（先灰度层级，再颜色/深度）：
+- 主层级：选号表单的「开始统计」按钮、红/蓝命中次数；次级：期号与号码选择、命中表格；
+  三级：数据状态、规则说明、空状态提示。每页只保留一个主按钮。
+- 令牌：底色 #f4f5f7 / 卡片 #ffffff / 正文 #1b2430 / 次要文字 #586574 / 分隔线 #dfe4ea；
+  红球 #c92a2a、蓝球 #1f5fbf、成功 #1f6b37、错误 #a12626；圆角 8/12px；仅一级浅阴影。
+- 字阶：28/20/16/14/12；间距 4/8/12/16/24/32。颜色只做辅助，命中/未命中均以文字说明。
+{% endcomment %}<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>双色球开奖数据与选号命中统计</title>
+    <style>
+        :root {
+            --page: #f4f5f7;
+            --surface: #ffffff;
+            --ink: #1b2430;
+            --muted: #586574;
+            --faint: #8a94a3;
+            --line: #dfe4ea;
+            --line-strong: #c9d1da;
+            --red: #c92a2a;
+            --red-soft: #fdf0f0;
+            --blue: #1f5fbf;
+            --blue-soft: #eef4fd;
+            --success-bg: #edf7ef;
+            --success-line: #bfe3c6;
+            --success-text: #1f5c2e;
+            --error-bg: #fdf0f0;
+            --error-line: #f0c2c2;
+            --error-text: #8f2020;
+            --radius-sm: 8px;
+            --radius: 12px;
+            --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 6px 16px rgba(16, 24, 40, .05);
+        }
+
+        * { box-sizing: border-box; }
+
+        html { -webkit-text-size-adjust: 100%; }
+
+        body {
+            margin: 0;
+            background: var(--page);
+            color: var(--ink);
+            font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+            font-size: 16px;
+            line-height: 1.55;
+        }
+
+        .page {
+            max-width: 1080px;
+            margin: 0 auto;
+            padding: 40px 20px 64px;
+        }
+
+        /* 顶部：只留一个主标题 + 一句说明，建立层级 */
+        .hero { margin-bottom: 24px; }
+
+        .eyebrow {
+            margin: 0 0 6px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: .08em;
+            color: var(--faint);
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 28px;
+            line-height: 1.25;
+            letter-spacing: -.01em;
+        }
+
+        .lede {
+            margin: 8px 0 0;
+            max-width: 46em;
+            color: var(--muted);
+            font-size: 15px;
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+        }
+
+        /* 数据状态条 */
+        .data-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 16px 20px;
+        }
+
+        .data-bar__info {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px 32px;
+            align-items: flex-end;
+        }
+
+        .data-bar__item {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 110px;
+        }
+
+        .label {
+            font-size: 12px;
+            color: var(--faint);
+            letter-spacing: .02em;
+        }
+
+        .data-bar__item strong {
+            font-size: 20px;
+            line-height: 1.2;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .muted { color: var(--muted); font-size: 13px; }
+
+        .status-note {
+            margin: 8px 2px 20px;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        /* 提示条 */
+        .alert {
+            margin: 0 0 16px;
+            padding: 12px 16px;
+            border: 1px solid var(--line);
+            border-radius: var(--radius-sm);
+            font-size: 14px;
+            line-height: 1.55;
+        }
+
+        .alert strong { font-weight: 600; }
+        .alert--success { background: var(--success-bg); border-color: var(--success-line); color: var(--success-text); }
+        .alert--error { background: var(--error-bg); border-color: var(--error-line); color: var(--error-text); }
+        .alert--hint { background: var(--surface); color: var(--muted); }
+        .error-list { margin: 6px 0 0; padding-left: 20px; }
+        .error-list li + li { margin-top: 2px; }
+
+        /* 按钮：全页唯一主按钮；次级为描边，清空为文字链接 */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 40px;
+            padding: 8px 18px;
+            border-radius: var(--radius-sm);
+            border: 1px solid transparent;
+            font: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            line-height: 1;
+            text-decoration: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .btn:focus-visible { outline: 3px solid rgba(31, 95, 191, .35); outline-offset: 2px; }
+        .btn--primary { background: var(--ink); color: #ffffff; }
+        .btn--primary:hover { background: #2a3646; }
+        .btn--secondary { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
+        .btn--secondary:hover { background: #f2f4f7; }
+        .btn--ghost { background: transparent; color: var(--muted); font-weight: 500; }
+        .btn--ghost:hover { color: var(--ink); background: #eef1f5; }
+
+        /* 选号表单 */
+        .filter-card { padding: 24px; }
+
+        .field { margin: 0 0 24px; padding: 0; border: 0; min-width: 0; }
+        .field:last-of-type { margin-bottom: 0; }
+
+        .field__label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 0 0 4px;
+            padding: 0;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .field__help { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+
+        .count-badge {
+            display: inline-block;
+            padding: 1px 8px;
+            border-radius: 999px;
+            background: #eef1f5;
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .select {
+            width: 100%;
+            max-width: 360px;
+            min-height: 40px;
+            padding: 8px 12px;
+            border: 1px solid var(--line-strong);
+            border-radius: var(--radius-sm);
+            background: var(--surface);
+            color: var(--ink);
+            font: inherit;
+            font-size: 14px;
+        }
+
+        .select:focus-visible { outline: 3px solid rgba(31, 95, 191, .3); outline-offset: 1px; border-color: var(--blue); }
+
+        .balls { display: flex; flex-wrap: wrap; gap: 8px; }
+
+        .ball {
+            position: relative;
+            display: inline-flex;
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+
+        .ball input {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .ball > span {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            height: 100%;
+            border: 1px solid var(--line-strong);
+            border-radius: 50%;
+            background: var(--surface);
+            font-size: 14px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+        }
+
+        .ball--red > span { color: var(--red); }
+        .ball--blue > span { color: var(--blue); }
+        .ball:hover > span { border-color: var(--ink); }
+        .ball--red input:checked + span { background: var(--red); border-color: var(--red); color: #ffffff; }
+        .ball--blue input:checked + span { background: var(--blue); border-color: var(--blue); color: #ffffff; }
+        .ball input:focus-visible + span { outline: 3px solid rgba(31, 95, 191, .35); outline-offset: 2px; }
+        .ball input:disabled + span { opacity: .4; cursor: not-allowed; }
+
+        .form-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-top: 24px;
+            padding-top: 20px;
+            border-top: 1px solid var(--line);
+        }
+
+        .form-actions__note {
+            flex-basis: 100%;
+            margin: 4px 0 0;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        /* 结果区：红蓝两卡并列，互不合并 */
+        .results { margin-top: 24px; }
+
+        .result-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 16px;
+            align-items: start;
+        }
+
+        .result-card { padding: 20px; min-width: 0; }
+
+        .result-card__head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 16px;
+        }
+
+        .result-card h2 { margin: 0; font-size: 17px; line-height: 1.3; }
+        .result-card__sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+        .result-card__rule { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+
+        .result-card__selected {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px;
+            margin-top: 6px;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .hit-count {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            flex-shrink: 0;
+            line-height: 1.1;
+        }
+
+        .hit-count__num {
+            font-size: 30px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .hit-count__unit { margin-top: 4px; color: var(--muted); font-size: 12px; }
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            font-size: 12px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .chip--red { background: var(--red-soft); color: var(--red); }
+        .chip--blue { background: var(--blue-soft); color: var(--blue); }
+
+        .table-wrap {
+            margin-top: 16px;
+            border-top: 1px solid var(--line);
+            overflow-x: auto;
+        }
+
+        .table-wrap--scroll { max-height: 440px; overflow-y: auto; }
+
+        table.hits {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+
+        table.hits th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            padding: 10px 8px;
+            background: var(--surface);
+            border-bottom: 1px solid var(--line);
+            color: var(--faint);
+            font-size: 12px;
+            font-weight: 600;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        table.hits td {
+            padding: 9px 8px;
+            border-bottom: 1px solid #edf0f3;
+            vertical-align: middle;
+        }
+
+        table.hits tr:last-child td { border-bottom: 0; }
+
+        .issue { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .date-cell { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+        .numbers { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: nowrap; }
+
+        .mini-ball {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .mini-ball--red { background: var(--red); }
+        .mini-ball--blue { background: var(--blue); }
+        .plus { margin: 0 2px; color: var(--faint); font-size: 12px; }
+
+        .empty {
+            margin: 16px 0 0;
+            padding: 20px 16px;
+            border-radius: var(--radius-sm);
+            background: #f7f8fa;
+            color: var(--muted);
+            font-size: 14px;
+            text-align: center;
+        }
+
+        .result-card--idle .empty { margin-top: 12px; }
+
+        .footer-note {
+            margin: 28px 2px 0;
+            color: var(--faint);
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        @media (max-width: 560px) {
+            .page { padding: 24px 14px 48px; }
+            h1 { font-size: 24px; }
+            .filter-card { padding: 18px 16px; }
+            .result-card { padding: 16px; }
+            .ball { width: 34px; height: 34px; }
+            .ball > span { font-size: 13px; }
+            .data-bar { padding: 14px 16px; }
+            .data-bar__item { min-width: 96px; }
+        }
+    </style>
+</head>
+<body>
+<main class="page">
+    <header class="hero">
+        <p class="eyebrow">双色球 · 2024001 期至今</p>
+        <h1>开奖数据与选号命中统计</h1>
+        <p class="lede">从中国福利彩票官方开奖公告自动同步数据。选择红球、蓝球与起始期号，分别查看历史命中次数和命中期的完整开奖号码。</p>
+    </header>
+
+    <section class="card data-bar" aria-label="本地数据状态">
+        <div class="data-bar__info">
+            <div class="data-bar__item">
+                <span class="label">最新开奖</span>
+                <strong>{% if latest_issue %}{{ latest_issue }}{% else %}暂无数据{% endif %}</strong>
+                {% if latest_date %}<span class="muted">{{ latest_date|date:"Y-m-d" }}</span>{% endif %}
+            </div>
+            <div class="data-bar__item">
+                <span class="label">本地记录</span>
+                <strong>{{ total_draws }}<span class="muted"> 期</span></strong>
+            </div>
+            <div class="data-bar__item">
+                <span class="label">统计区间</span>
+                <strong>2024001 — {% if latest_issue %}{{ latest_issue }}{% else %}—{% endif %}</strong>
+            </div>
+        </div>
+        <form method="post" action="{% url 'lottery:refresh' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn--secondary">立即更新</button>
+        </form>
+    </section>
+    <p class="status-note">每次打开或刷新页面都会自动检查官方最新开奖并补齐新增期号；重复更新不会产生重复记录。</p>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert--{{ message.tags }}" role="status">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    {% if sync_error %}
+        <div class="alert alert--error" role="alert">
+            <strong>自动更新失败，已保留本地数据。</strong>
+            {% if total_draws %}当前共 {{ total_draws }} 期，最新 {{ latest_issue }}。{% endif %}
+            {{ sync_error }}
+        </div>
+    {% elif sync_report %}
+        {% if sync_report.created or sync_report.updated %}
+            <div class="alert alert--success" role="status">
+                自动检查完成（{{ sync_report.mode_label }}）：新增 {{ sync_report.created }} 期，更新 {{ sync_report.updated }} 期，本地最新 {{ sync_report.latest_issue|default:"—" }}。
+            </div>
+        {% endif %}
+    {% endif %}
+
+    {% if errors %}
+        <div class="alert alert--error" role="alert">
+            <strong>请检查输入：</strong>
+            <ul class="error-list">
+                {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if hint %}
+        <div class="alert alert--hint" role="status">{{ hint }}</div>
+    {% endif %}
+
+    <section class="card filter-card" aria-label="选号与统计条件">
+        <form method="get" action="{% url 'lottery:index' %}" id="filter-form">
+            <div class="field">
+                <label class="field__label" for="start_issue">起始期号</label>
+                <select name="start_issue" id="start_issue" class="select">
+                    {% for draw in start_options %}
+                        <option value="{{ draw.issue }}"{% if draw.issue == selected_start %} selected{% endif %}>{{ draw.issue }}（{{ draw.draw_date|date:"Y-m-d" }}）</option>
+                    {% empty %}
+                        <option value="{{ min_issue }}">{{ min_issue }}</option>
+                    {% endfor %}
+                </select>
+                <p class="field__help">统计从该期开始至最新一期；默认为 2024001。</p>
+            </div>
+
+            <fieldset class="field">
+                <legend class="field__label">红区选号 <span class="count-badge" id="red-count">已选 0/6</span></legend>
+                <p class="field__help">选择 1–6 个红球。所选红球全部出现在同一期开奖中，该期记 1 次命中。</p>
+                <div class="balls">
+                    {% for r in red_range %}
+                        <label class="ball ball--red">
+                            <input type="checkbox" name="red" value="{{ r|stringformat:'02d' }}"{% if r in selected_reds %} checked{% endif %}>
+                            <span>{{ r|stringformat:"02d" }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+
+            <fieldset class="field">
+                <legend class="field__label">蓝区选号 <span class="count-badge" id="blue-count">已选 0</span></legend>
+                <p class="field__help">可多选蓝球。当期开奖的蓝球属于所选号码之一，该期记 1 次命中。</p>
+                <div class="balls">
+                    {% for b in blue_range %}
+                        <label class="ball ball--blue">
+                            <input type="checkbox" name="blue" value="{{ b|stringformat:'02d' }}"{% if b in selected_blues %} checked{% endif %}>
+                            <span>{{ b|stringformat:"02d" }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn--primary">开始统计</button>
+                <a class="btn btn--ghost" href="{% url 'lottery:index' %}">清空条件</a>
+                <p class="form-actions__note">红区与蓝区相互独立统计，可只选一区，也可同时选择并同时查看结果。</p>
+            </div>
+        </form>
+    </section>
+
+    {% if query_ran %}
+        <section class="results" aria-label="命中统计结果">
+            <div class="result-grid">
+                {% if red_result %}
+                    <article class="card result-card">
+                        <header class="result-card__head">
+                            <div>
+                                <h2>红区统计</h2>
+                                <div class="result-card__selected">所选红球
+                                    {% for n in red_result.selected %}<span class="chip chip--red">{{ n|stringformat:"02d" }}</span>{% endfor %}
+                                </div>
+                            </div>
+                            <div class="hit-count">
+                                <span class="hit-count__num">{{ red_result.count }}</span>
+                                <span class="hit-count__unit">次命中</span>
+                            </div>
+                        </header>
+                        <p class="result-card__rule">命中规则：所选红球全部出现在同一期。统计范围 {{ scope }}，按最新一期在前排列。</p>
+                        {% if red_result.hits %}
+                            <div class="table-wrap{% if red_result.hits|length > 30 %} table-wrap--scroll{% endif %}">
+                                <table class="hits">
+                                    <thead>
+                                    <tr><th>期号</th><th>开奖日期</th><th>完整开奖号码（6 红 + 1 蓝）</th></tr>
+                                    </thead>
+                                    <tbody>
+                                    {% for draw in red_result.hits %}
+                                        <tr>
+                                            <td class="issue">{{ draw.issue }}</td>
+                                            <td class="date-cell">{{ draw.draw_date|date:"Y-m-d" }}</td>
+                                            <td>
+                                                <span class="numbers">
+                                                    {% for n in draw.reds %}<span class="mini-ball mini-ball--red">{{ n|stringformat:"02d" }}</span>{% endfor %}
+                                                    <span class="plus">+</span>
+                                                    <span class="mini-ball mini-ball--blue">{{ draw.blue_display }}</span>
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        {% else %}
+                            <p class="empty">所选红球在统计范围内没有命中。</p>
+                        {% endif %}
+                    </article>
+                {% else %}
+                    <article class="card result-card result-card--idle">
+                        <h2>红区统计</h2>
+                        <p class="empty">{% if errors %}请先修正上方输入错误。{% else %}未选择红球，本区不统计。{% endif %}</p>
+                    </article>
+                {% endif %}
+
+                {% if blue_result %}
+                    <article class="card result-card">
+                        <header class="result-card__head">
+                            <div>
+                                <h2>蓝区统计</h2>
+                                <div class="result-card__selected">所选蓝球
+                                    {% for n in blue_result.selected %}<span class="chip chip--blue">{{ n|stringformat:"02d" }}</span>{% endfor %}
+                                </div>
+                            </div>
+                            <div class="hit-count">
+                                <span class="hit-count__num">{{ blue_result.count }}</span>
+                                <span class="hit-count__unit">次命中</span>
+                            </div>
+                        </header>
+                        <p class="result-card__rule">命中规则：当期蓝球属于所选蓝球。统计范围 {{ scope }}，按最新一期在前排列。</p>
+                        {% if blue_result.hits %}
+                            <div class="table-wrap{% if blue_result.hits|length > 30 %} table-wrap--scroll{% endif %}">
+                                <table class="hits">
+                                    <thead>
+                                    <tr><th>期号</th><th>开奖日期</th><th>完整开奖号码（6 红 + 1 蓝）</th></tr>
+                                    </thead>
+                                    <tbody>
+                                    {% for draw in blue_result.hits %}
+                                        <tr>
+                                            <td class="issue">{{ draw.issue }}</td>
+                                            <td class="date-cell">{{ draw.draw_date|date:"Y-m-d" }}</td>
+                                            <td>
+                                                <span class="numbers">
+                                                    {% for n in draw.reds %}<span class="mini-ball mini-ball--red">{{ n|stringformat:"02d" }}</span>{% endfor %}
+                                                    <span class="plus">+</span>
+                                                    <span class="mini-ball mini-ball--blue">{{ draw.blue_display }}</span>
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        {% else %}
+                            <p class="empty">所选蓝球在统计范围内没有命中。</p>
+                        {% endif %}
+                    </article>
+                {% else %}
+                    <article class="card result-card result-card--idle">
+                        <h2>蓝区统计</h2>
+                        <p class="empty">{% if errors %}请先修正上方输入错误。{% else %}未选择蓝球，本区不统计。{% endif %}</p>
+                    </article>
+                {% endif %}
+            </div>
+        </section>
+    {% endif %}
+
+    <p class="footer-note">
+        数据来源：中国福利彩票发行管理中心官方开奖公告接口（findDrawNotice?name=ssq）。
+        页面自动同步并幂等入库；同步失败时保留本地已有数据并给出提示。本工具仅供开奖数据查询与历史命中统计，不提供预测或投注功能。
+    </p>
+</main>
+
+<script>
+    (function () {
+        function setupSelection(name, maxCount, counterId) {
+            var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="' + name + '"]'));
+            var counter = document.getElementById(counterId);
+            if (!boxes.length) { return; }
+
+            function refresh() {
+                var checked = boxes.filter(function (box) { return box.checked; }).length;
+                if (counter) {
+                    counter.textContent = maxCount
+                        ? '已选 ' + checked + '/' + maxCount
+                        : '已选 ' + checked;
+                }
+                if (maxCount) {
+                    boxes.forEach(function (box) {
+                        if (!box.checked) { box.disabled = checked >= maxCount; }
+                    });
+                }
+            }
+
+            boxes.forEach(function (box) { box.addEventListener('change', refresh); });
+            refresh();
+        }
+
+        setupSelection('red', {{ max_red_picks|default:6 }}, 'red-count');
+        setupSelection('blue', 0, 'blue-count');
+    })();
+</script>
+</body>
+</html>
