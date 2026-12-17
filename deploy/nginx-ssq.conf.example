@@ -7,6 +7,8 @@
 
 # 访问日志不记录 /enter/<token>/ 路径：一次性登录 token 属于凭据，避免进入日志。
 # 注意：Nginx 错误日志在极端情况下仍可能记录请求 URI，请限制日志读取权限与保留时间。
+# 80 与 443 两个 server 都要显式设置条件 access_log，否则未设置的那个会继承默认日志，
+# HTTP 请求会先被写入默认日志再 301 到 HTTPS。
 map $request_uri $ssq_loggable {
     default 1;
     ~^/enter/ 0;
@@ -16,6 +18,10 @@ server {
     listen 80;
     listen [::]:80;
     server_name lottery.example.com;
+
+    # 80 端口也必须过滤 /enter/，不能只配置 443。
+    access_log /var/log/nginx/ssq.access.log combined if=$ssq_loggable;
+    error_log /var/log/nginx/ssq.error.log;
 
     # 可选：使用 certbot certonly --webroot 时，ACME 校验文件放在此目录且不跳转。
     # 本教程证书申请用 certbot --nginx（会自动加校验配置）；保留此 location 无害。
