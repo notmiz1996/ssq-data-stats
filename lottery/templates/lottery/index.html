@@ -85,6 +85,8 @@
     <section class="card filter-card" aria-labelledby="filter-title">
         <h2 class="section-title" id="filter-title">统计条件</h2>
         <form method="get" action="{% url 'lottery:index' %}" id="filter-form">
+            <div class="filter-columns">
+            <div class="filter-col filter-col--conditions">
             <div class="field">
                 <label class="field__label" for="start_issue">起始期号</label>
                 <select name="start_issue" id="start_issue" class="select" aria-describedby="start-issue-help">
@@ -118,6 +120,9 @@
                 </div>
             </fieldset>
 
+            </div>
+
+            <div class="filter-col filter-col--numbers">
             <fieldset class="field" aria-describedby="red-pick-help">
                 <legend class="field__label">红区选号 <span class="count-badge" id="red-count" aria-live="polite">已选 0/6</span></legend>
                 <p class="field__help" id="red-pick-help">
@@ -149,6 +154,9 @@
                     {% endfor %}
                 </div>
             </fieldset>
+
+            </div>
+            </div>
 
             <div class="form-actions">
                 <button type="submit" class="btn btn--primary">开始统计</button>

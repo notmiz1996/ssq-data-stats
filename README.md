@@ -278,7 +278,7 @@ python manage.py createsuperuser
 python manage.py test
 ```
 
-自动化测试覆盖（当前共 185 项：原有 161 项全部保留，新增 Django admin 登录链接管理测试 20 项、应用侧浏览器 Origin/CSRF 回归测试 4 项）：
+自动化测试覆盖（当前共 189 项：g-006 交付时的 185 项全部保留，新增界面回归 4 项——登录页共享 skip link/main 地标与离线资源、桌面布局钩子与 44px 触控令牌、控件边界非文本对比度、文本与语义配色对比度；原有 161 项、Django admin 登录链接管理 20 项、应用侧浏览器 Origin/CSRF 回归 4 项均未删弱）：
 
 - 同步解析与抓取：正常字段归一化、非法红/蓝球/日期/期号、接口异常状态、网络错误、非法 JSON、重复期号、默认起始期 2013001、2013001 之前与早于请求起点的记录过滤；
 - 同步入库：首次从 2013001 全量、增量补齐、重复执行幂等、内容变更更新、`--full`、接口失败保留旧数据、非法记录整体回滚、空结果；
@@ -293,7 +293,8 @@ python manage.py test
 - 应用侧浏览器 Origin/CSRF 回归：强制 CSRF 校验且带同源 `Origin` 的 POST 在登录确认（`/enter/<token>/`）、自动选号 `/auto/`（随机方法 1 注）与 `/refresh/` 均成功（分别 302/200/302，不出现 403），确认页、自动选号页 GET 与相关 POST 响应 `Referrer-Policy` 为 `origin` 而非 `no-referrer`；`Origin: null` 即使带有效 CSRF token 仍被拒绝（403），登录确认不消费 token、`/refresh/` 不触发同步；另用真实 Edge 浏览器走通确认页点击登录→首页、重复链接提示已使用、自动选号 POST、`/refresh/` POST、admin 生成链接在该浏览器登录成功、admin 撤销并保留 admin 会话；
 - Django admin 登录链接管理：匿名访问列表/新增/生成/撤销被跳转 admin 登录且不产生记录；普通 staff 即使被授予全部 `LoginToken` 模型权限仍被 403 拒绝、不生成也不撤销；admin 自身账号登录后可用，且 admin 登录与应用登录互不替代；只读列表显示创建/过期/使用/撤销时间与四种状态、只显示脱敏哈希、不出现原始 token/旧二维码 data URI、完整哈希也不显示；无新增/编辑/删除表单（add/change/delete 返回 403、POST 修改哈希被拒且原哈希不变、详情页无保存按钮）；生成成功在同一响应显示完整 URL 与 PNG data URI（data URI 解码后的二维码与按完整 URL 生成的 segno 产物逐字节一致，URL 多加字符则不同）、下载入口、默认 24 小时、明文 URL 仅在该次响应出现且不落库（数据库只留哈希）、后续列表不再出现该 URL/二维码、生成的链接仍走确认页 GET 不消费/POST 才登录流程；重复生成互不覆盖且第二次响应不回显旧链接；基础 URL 来自 settings 或 `LOGIN_BASE_URL`/`PUBLIC_BASE_URL` 环境变量，缺失/非法（非 http(s)、带查询串）时给出明确提示且不创建 token/二维码，二维码生成失败不留下 token；缺失基础 URL 或配置了其他基础 URL 时均不采信请求 Host 头；生成与撤销 POST 未带 CSRF token 时 403 且无副作用；带同源 `Origin`（模拟真实浏览器）且 CSRF token 有效时生成 200、撤销 302，生成成功页的 `Referrer-Policy` 为 `same-origin` 且仍带两个表单、可继续提交撤销，`Origin: null` 即使 CSRF token 有效也仍被拒绝（未用 `CSRF_TRUSTED_ORIGINS` 放宽）；撤销未勾选确认时提示且不生效，勾选确认后撤销未使用链接、注销应用会话、保留当前管理员与其他 admin 会话（含同样带应用登录态的其他 admin 会话只移除应用登录态）、未使用/已使用状态不被误改、给出成功条数反馈；管理命令同样保留带应用登录态的管理员会话；
 - 自动选号生成器与页面：五种方法正常/边界/负向；指定号码随机每注包含指定红球、蓝球固定/均衡、完整注去重、组合不足提示最多 M 注且无部分结果、上限 500；胆拖/复式组合数与金额、非法与超限；中六保四/保五对 N=7–15 逐个穷举所有 6 元开奖子集验证交集保底、红球结果确定性、蓝球标准展开不影响保底、超限提示；导航页签、无开奖数据可用、不触发官方同步、统计页旧模式与手动更新回归、空提交与非法方法、输入校验（越界、重复、非整数、红球数、复式未超单式、红球池超界等）；
-- 复制号码：按钮与隐藏复制文本仅在结果存在时渲染、无结果/出错时不渲染、按钮为 `type="button"` 且在表单之外；五种方法下复制文本与页面表格及实际结果（含随机蓝球、最后一注）逐行一致、格式与顺序正确、不含额外文字；脚本优先 Clipboard API 并在不可用时回退 `document.execCommand('copy')`，包含成功/失败反馈。
+- 复制号码：按钮与隐藏复制文本仅在结果存在时渲染、无结果/出错时不渲染、按钮为 `type="button"` 且在表单之外；五种方法下复制文本与页面表格及实际结果（含随机蓝球、最后一注）逐行一致、格式与顺序正确、不含额外文字；脚本优先 Clipboard API 并在不可用时回退 `document.execCommand('copy')`，包含成功/失败反馈；
+- 界面回归（`lottery/tests/test_ui.py`）：统计/自动选号/登录确认/未登录说明/失效页共享 `base.html` 的 skip link、`<main id="main">` 地标与 `page--auth` 版式；无外部脚本/样式/字体（无 CDN、无 `@import`、无外链 URL）；页面提供 `filter-columns` / `auto-layout` 桌面布局钩子与 44px 触控令牌；`--color-border-control` 对白底/页底/sunken 底 ≥3:1，正文/次级/辅助文字、语义浅底深字、红蓝球徽标与焦点环均达到 WCAG 对比度要求。
 
 测试不访问真实网络：抓取与同步均在单元测试中被替身替换；真实接口连通性在开发时手动验证。二维码测试不访问网络，使用同一 segno 库对完整 URL 生成的产物做等价断言（并在开发时用临时解码器实际解码核对，见下方“二维码验证”）。自动选号的覆盖算法测试会穷举 N=7–15 的全部 6 元开奖子集做保底验证。
 
@@ -328,7 +329,7 @@ lottery/
   management/commands/sync_ssq.py
   management/commands/create_login_link.py  # 生成一次性链接 + 可选二维码
   management/commands/revoke_access.py      # 撤销未使用链接并注销 lottery 会话（保留 admin 登录）
-  tests/                  # test_models.py / test_sync.py / test_views.py / test_auto_pick.py / test_auth.py / test_admin.py / helpers.py
+  tests/                  # test_models.py / test_sync.py / test_views.py / test_auto_pick.py / test_auth.py / test_admin.py / test_ui.py / helpers.py
 data/                     # 已有的历史抓取数据与说明（只读参考）
 scripts/fetch_ssq.py      # 已有的离线抓取脚本（只读参考）
 ```
@@ -341,7 +342,7 @@ scripts/fetch_ssq.py      # 已有的离线抓取脚本（只读参考）
 - **为什么先抓取校验再事务写库**：确保接口异常、数据损坏时不会留下半套数据或破坏已有记录。
 - **为什么红球建成 6 个整数列**：便于数据库层 `CHECK` 约束保证“6 个不重复且升序的 01–33”，也让页面直接复用字段显示；同步解析时统一升序保存。
 - **同步是同步请求**：单用户工具足够简单；同步失败不会阻塞页面展示（捕获 `SyncError` 后继续渲染本地数据）。网络很差时页面最多等待 15 秒。
-- **界面样式**：统计页、自动选号页与登录说明/提示页共用 `lottery/templates/lottery/base.html` 中的内联样式与 `:root` 设计令牌（颜色/字阶/间距/圆角/阴影），不引入 Tailwind、UI 库、CDN、外部字体或构建步骤；红蓝球语义色、对比度、焦点环、空状态/错误/复制反馈、登录页大字号提示与 375px 响应式均在该文件统一维护，改样式只需改这一处。
+- **界面样式**：统计页、自动选号页与登录说明/确认/失效页共用 `lottery/templates/lottery/base.html` 中的内联样式与 `:root` 设计令牌（颜色/字阶/间距/圆角/阴影），不引入 Tailwind、UI 库、CDN、外部字体或构建步骤；红蓝球语义色、对比度、焦点环、空状态/错误/复制反馈、登录页大字号提示与响应式均在该文件统一维护，改样式只需改这一处。g-007 第二轮把控件边界对比度、44px 触控目标、桌面两栏布局与登录双栏版式一并落在该文件，详见下文「界面美化（第二轮，g-007）」。
 - **本地开发配置**：`DEBUG` 默认开启，SQLite 文件为根目录 `db.sqlite3`（已被 `.gitignore` 忽略）。可用环境变量 `DJANGO_DEBUG=0`、`DJANGO_SECRET_KEY`、`DJANGO_ALLOWED_HOSTS` 覆盖；本地 HTTP 开发可直接登录（cookie 不设 Secure），生产 `DJANGO_DEBUG=0` 时会话 cookie 自动 Secure，必须经 HTTPS 访问。登录相关额外环境变量见上文「访问登录」一节。
 - **Django 管理后台**：`/admin/` 保留自身的用户/密码登录，与应用一次性链接登录相互独立；需要先 `python manage.py createsuperuser` 并设置强密码。除查看入库数据外，后台「登录链接」页面（`/admin/lottery/logintoken/`，页面标题「登录链接管理」）仅对超级管理员开放，让家人无需 SSH 即可生成一次性链接/二维码、撤销全部访问；普通 staff 与匿名用户会被正常拒绝或跳转 admin 登录。列表只读且只显示脱敏哈希；原始链接与二维码只在生成那次响应中出现，不落库、不写应用日志、不写入磁盘。`revoke_access` 命令与后台撤销都会注销应用登录态并保留 admin 会话。
 - **为什么后台生成链接仍只显示一次**：原始 token 只在生成时存在内存中，数据库仅保存 SHA-256 哈希；因此页面无法在之后还原旧链接明文或重建二维码，只能重新生成一条。生成响应把二维码以 PNG data URI 内嵌并把完整链接放在只读输入框里，同时设置 `Cache-Control: no-store` 与 `Referrer-Policy: same-origin`（admin 自带 `never_cache` 会追加 no-cache 等指令）。这里不用 `no-referrer`：页面含生成/撤销表单，Chromium/Edge 在带 `no-referrer` 的文档中提交表单会发送 `Origin: null`，被 Django CSRF 的 Origin 校验拒绝而返回 403；`same-origin` 只对同源请求发送 Referer（页面 URL 本身不含 token，表单目标也是本页），跨源请求不发送 Referer，`no-store` 仍禁止缓存。二维码在内存中生成，不保存文件，也不把 URL 写入日志。撤销时带 `_auth_user_id` 的会话只清除 `lottery_authenticated` 标记、保留 Django admin 登录，因此当前/其他管理后台会话不会被顺手登出。
@@ -357,6 +358,37 @@ scripts/fetch_ssq.py      # 已有的离线抓取脚本（只读参考）
 - **为什么中六保四/保五直接按“6 元开奖子集”做覆盖**：需求保证的是每个 6 个开奖红球组成的开奖子集都有一注与之交集达标（≥4 或 ≥5），并不是要求覆盖所有 4 元或 5 元子集；按后者建模会得到大得多的注数（例如 N=15 保五按覆盖全部 5 元子集至少需要 501 注，而按直接保证当前算法只需 190 注）。因此以待覆盖对象为全部 C(N, 6) 个 6 元子集、候选注也为 6 元子集，按其与 W 的交集是否达标建模，用整数位图贪心覆盖；候选顺序与平票规则固定，结果确定可复现。
 - **为什么覆盖算法不承诺数学最少**：精确求覆盖数（covering number）在最坏情况下是困难的组合优化问题，本地工具更看重确定性、可解释与交互速度；贪心算法在 N ≤ 15 时本机数秒内即可返回，但只保证“尽量少”而不保证全局最优，因此页面明确注明“注数非数学最少”。
 - **单次 500 注上限**：所有方法先计算应生成注数，超过上限直接报错并停止，不生成也不展示部分结果；避免在浏览器中渲染超大结果集，也让金额与注数保持一致。
+
+### 界面美化（第二轮，g-007）
+
+**Step 0 检测（改动前）**：框架为 Django 模板（服务端渲染，无 SPA）；无 Tailwind（无 `package.json`、`@tailwind`、`@theme`）；无组件库；已有设计令牌为 `base.html` 内联 `:root`（颜色/字阶/间距/圆角/阴影，g-005 建立）；无深色模式（`color-scheme: light`）；字体为系统字体栈；无 CDN、外部字体、构建工具或额外运行时依赖。因此沿用现有系统，用原生 CSS 变量与共享模板补齐，不引入任何新工具。
+
+**Workflow D 审计发现**（按 hierarchy → layout & spacing → typography → color → depth → images → finishing touches；`Rule` 为 refactoring-ui 规则编号）：
+
+| # | Lens | Severity | Location | Rule | 现状 | 处理 |
+|---|---|---|---|---|---|---|
+| F-01 | Color | P0 | `base.html` 中 `--color-border-strong` 用于 `.btn--secondary`、`.select`、`.ball > span`、`.mode-option` | §5.6 对比度、§15 focus 与目标尺寸 | `#cbd3dd` 对白底 1.51:1、页底 1.38:1，控件边界不足 3:1（g-005 评审 P2） | 新增 `--color-border-control: var(--neutral-500)` = `#768395`：白底 3.85:1、页底 3.53:1、sunken 底 3.37:1；悬停用 `#586574` |
+| F-02 | Layout & spacing | P1 | `.page` 67.5rem、`#filter-form` 单列 | §3.3 布局宽度、§3.6 组间距 | 1280/1440 宽时 1080px 表单单列，字段集中在左侧、右侧大片留白 | 容器 80rem；≥1024px 用 `.filter-columns` 把“起始期号/模式”与“红区/蓝区”并排两栏；命中结果两张卡片并排；桌面页边距 48/32 |
+| F-03 | Hierarchy / spacing | P1 | `auto_pick.html` 方法区与输入区上下排列 | §3.6 组间距、§2.1 层级 | 五个方法卡 3+2 铺满整行，方法与输入区隔着一张长卡片，关联弱 | ≥1024px 用 `.auto-layout`：左方法单选（单列）右输入区；移动端仍上下堆叠 |
+| F-04 | Layout / typography | P1 | `login_*.html` 单列、hero 与卡片上下排列 | §3.3 布局、§4.3 行宽、§15 | 桌面仍是 1080px 单列长卡片，长辈页面层级偏弱 | `.page--auth` 72rem，≥1024px hero 左/卡片右；lede 与卡片正文 20px；移动端恢复单列 |
+| F-05 | Layout & spacing | P1 | `.top-nav__link`、`.brand`、`.ball` | §15 触控目标 | 40px / 24px / 40px，小于 44px | `--size-control`、`--size-control-sm`、`--size-ball` 统一 2.75rem（44px）；brand 最小高度 44px；真实浏览器逐页验证所有主要目标 ≥44px |
+| F-06 | Color | P1 | `base.html` 的 `.auth-card p` 与 `.alert` | §2.3 灰字不压彩色底、§5.6 | `.auth-card p`（0,1,1）把告警内 `<p>` 改成 `--color-text-2` 灰色，落在 info/error 浅底上 | 改为 `.auth-card > p`，并加 `.alert__body p { color: inherit; font-size: inherit; }`，登录页告警正文恢复语义深色 |
+| F-07 | Typography | P2 | 桌面 h1、`.hit-count__num` | §4.1 字阶 | 桌面 h1 与命中数字均 32px，层级偏弱 | 新增 `--text-4xl` 40px，≥1024px 用于 h1 与命中数字；结果卡桌面内边距 32px |
+| F-08 | Finishing touches | P2 | `.footer-note`、`.empty`、`.copy-feedback`、按钮 | §8.4 空态、§8.5 边界、§5.7 不只靠颜色 | 页脚无分隔；空态虚线 `#cbd3dd` 仅 1.51:1；复制反馈仅颜色/文字；按钮无按下反馈 | 页脚加分隔线；空态边界改用 control 色；复制成功/失败加 ✓/! 图形；按钮 active 1px 位移（reduced-motion 下无过渡） |
+| F-09 | Hierarchy | P2 | `login_message.html` | §2.1 层级、§2.8 主次操作 | h1 与告警 strong 重复标题；唯一操作“查看登录说明”被降级为次级按钮 | h1 带 id 作为 section 的 `aria-labelledby`；告警去掉重复 strong；唯一操作改为主按钮 |
+| F-10 | Finishing touches | P2 | 移动端 `.form-actions`、`.auth-actions .btn` | §3.4 可点区域、§15 | 主操作按钮在移动端仅文字宽，拇指可达性一般 | ≤640px 操作按钮占满整行；桌面保持行内 |
+
+**Workflow C 按 sweep 顺序的修改与规则引用**：
+
+1. **Hierarchy（§2.1 / §2.8）**：保持每页一个主操作（“开始统计”“开始选号”“点击登录”、失效页“查看登录说明”）；失效页操作升级为主按钮并去重标题；复制反馈增加 ✓/! 图形伴随文字。
+2. **Layout & spacing（§3.1 / §3.3 / §3.6 / §15）**：容器 80rem；统计表单 1024px 起两栏、自动选号方法/输入两栏、登录页 hero/卡片双栏；移动端单列重排；主要触控目标与号码球 44px；移动端表单操作按钮整行；`.field:last-child` 修正包装后的末项间距。
+3. **Typography（§4.1 / §4.2 / §4.3）**：新增 40px 字阶用于桌面 h1 与命中数字；登录页 lede/正文 20px、步骤 20px；正文行宽仍由 `--measure: 46em` 约束（约 45–75 字符）。
+4. **Color（§5.6 / §5.7 / §15）**：控件描边换用 3:1 以上的 `--color-border-control`；焦点环 `#1f5fbf` 对白底 6.09:1、页底 5.58:1；正文/次级/辅助文字分别 14.08 / 7.50 / 5.95:1（白底）；语义浅底配同色深字（成功 7.29、错误 7.89、信息 7.25:1）；红/蓝球徽标 4.91 / 5.51:1；修复灰字压彩色底。颜色不作唯一信号：告警有图标+文字、✓/! 反馈、选中号码球为填充+白色数字+语义状态、当前导航带 `aria-current`。
+5. **Depth（§6.1）**：继续使用 `--shadow-xs` / `--shadow-sm` 两档正 Y 阴影、选中描边环与输入内阴影，不新增高程层；卡片仍是单层阴影，不同时叠加边框与底色分隔。
+6. **Images（§7）**：无位图、上传图片或外链图片；品牌 SVG、空态线性图标、favicon data URI 保留，未引入任何外部资源。
+7. **Finishing touches（§8.4 / §8.5）**：页脚分隔线；空态/空表格边界更清晰；复制成功/失败图形伴随；按钮按下反馈；`theme-color`；保留并覆盖登录页的 skip link、语义标题、label 关联、`aria-live`、表格 caption/scope、focus-visible 与键盘主流程。
+
+**验证方式与结果**：`python manage.py test`（189 项全过）、`python manage.py check`、`python manage.py makemigrations --check --dry-run` 均通过。真实浏览器自验使用本机 Edge + 临时安装的 Playwright（不写入 `requirements.txt`，截图与脚本均放在仓库外临时目录、不入库），在 360/375/390/430 与 1280/1440 宽下逐页检查：无页面横向溢出、主要触控目标均 ≥44px、console error 为 0；实际点击确认页“点击登录”、自动选号提交 500 注、复制成功/失败、键盘 skip link/focus 均验证；自动选号页只请求 `/auto/`，未触发官方接口同步或 `/refresh/`。测试临时使用非 8088 端口 8001 与仓库外预览数据库，未触碰 `data/`。
 
 ## 常见问题
 

@@ -1,21 +1,24 @@
 {% comment %}
-设计约束简报（Step 0：Django 模板；无 Tailwind / UI 库 / 外部字体；无深色模式；原 :root 令牌仅存在于两页内联样式）。
-本文件把原先复制在两页里的 :root 令牌与组件样式收敛为唯一来源：
-- 层级：h1 页面标题 → h2 区块标题 → h3 结果卡标题；每页仅一个主操作（统计页“开始统计”、自动选号页“开始选号”），
-  “立即更新 / 清空条件 / 复制号码”降级为次级或文字按钮。
-- 颜色：ink #1b2430（正文）、#46566a（次级）、#586574（辅助，白底 5.95:1 / 页底 5.46:1）；主色深墨蓝
-  #1d2c42；红球 #c92a2a、蓝球 #1f5fbf 语义保留；成功/错误/信息用同色系浅底深字；焦点环 #1f5fbf（白底 6.09:1）。
-- 字阶 12/14/16/20/24/28/32；字重仅 400 与 600；间距 4/8/12/16/24/32/48/64；圆角 12/16/pill；
-  阴影仅 xs/sm 两档（另有输入框内阴影 inset 与选中描边环），均正 Y 偏移。组件只引用语义令牌，不直接写色值（球色/语义浅底等基础令牌除外）。
-- 审计发现对应：§5.6 faint 文字对比度不足；§4.1/§3.2 字阶与间距脱节；§2.2.b 字重四档；§2.8/§2.1 结果无区块标题；
-  §8.5.1 卡片边框+阴影+底色三重分隔；§8.4 空状态弱；§3.3.1 375px 命中表格被裁切；§15 focus 环不足 3:1 与触控目标偏小。
-- Step 0 说明：Tailwind=无；组件库=无；已有 CSS 自定义属性=有（每页各一份，本文件统一）；深色模式=无；字体=系统字体栈。
+设计约束简报（g-007 第二轮 · Step 0 检测：Django 模板；无 Tailwind / UI 库 / 外部字体 / 构建工具；无深色模式；
+原生 CSS 变量 + 共享 base 模板；无 CDN）。
+Workflow D 审计（完整表见 README「界面美化（第二轮）」）：F-01 控件描边 #cbd3dd 仅 1.51:1（P0 对比度，g-005 评审 P2）；
+F-02 桌面单列表单拉宽、左右留白失衡（P1 布局）；F-03 自动选号“方法”与“输入区”上下分离、分组不清（P1 层级/间距）；
+F-04 登录页桌面仍是单列长文、长辈层级弱（P1 布局/字体）；F-05 导航/号码球等触控目标 40px、品牌链接 24px，低于 44px（P1 布局）；
+F-06 .auth-card p 将告警正文覆盖为灰色（P1 颜色：灰字压彩色底）；F-07 桌面 h1 32px、命中数字层级不够（P2 字体）；
+F-08 页脚无分隔、空态边界偏弱、复制反馈无图形伴随（P2 收尾）。
+Workflow C 按 hierarchy → layout & spacing → typography → color → depth → images → finishing touches 顺序修改，规则引用见 README。
+层级：每页一个主操作（统计“开始统计”、自动选号“开始选号”、确认页“点击登录”、失效页“查看登录说明”），其余操作降级。
+颜色：控件边界统一 --color-border-control #768395（白底 3.85:1 / 页底 3.53:1 / sunken 3.37:1）；正文/次级/辅助文字均 ≥4.5:1；
+语义浅底配同色系深字，不用灰字压彩色底；焦点环 #1f5fbf（白底 6.09:1）。红/蓝球语义保留。
+字阶 12/14/16/20/24/28/32/40；字重 400/600；间距 4/8/12/16/24/32/48/64；圆角 12/16/pill；阴影 xs/sm 两档；
+触控控件与号码球统一 44px（--size-control / --size-ball）。桌面用 80rem 容器、两栏筛选与两栏登录版式。
 {% endcomment %}<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#f3f5f8">
     <title>{% block title %}双色球{% endblock %}</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='12' cy='16' r='10' fill='%23c92a2a'/%3E%3Ccircle cx='20' cy='16' r='10' fill='%231f5fbf' stroke='%23ffffff' stroke-width='2.5'/%3E%3C/svg%3E">
     <style>
@@ -30,6 +33,8 @@
             --neutral-100: #edf0f4;
             --neutral-200: #e1e6ed;
             --neutral-300: #cbd3dd;
+            /* F-01：控件边界专用中性色；白底 3.85:1、页底 3.53:1、sunken 3.37:1，满足非文本 3:1 */
+            --neutral-500: #768395;
             --neutral-600: #586574;
             --neutral-700: #46566a;
             --neutral-900: #1b2430;
@@ -66,6 +71,9 @@
             --color-text-inverse: var(--neutral-0);
             --color-border: var(--neutral-200);
             --color-border-strong: var(--neutral-300);
+            /* F-01：表单/次级按钮/号码球/模式卡的描边 ≥3:1，替换仅作装饰分隔的 border-strong */
+            --color-border-control: var(--neutral-500);
+            --color-border-control-hover: var(--neutral-600);
             --color-action: var(--primary-600);
             --color-action-hover: var(--primary-700);
             --color-focus: var(--blue-600);
@@ -78,6 +86,7 @@
             --text-xl: 1.5rem;
             --text-2xl: 1.75rem;
             --text-3xl: 2rem;
+            --text-4xl: 2.5rem;
 
             /* 字重仅两档：400 与 600 */
             --weight-regular: 400;
@@ -106,10 +115,10 @@
             /* 选中态的 1px 描边环（不是浮起高程） */
             --ring-selected: 0 0 0 1px var(--color-action);
 
-            /* 组件尺寸（触摸目标 ≥ 40px；主操作 44px） */
+            /* 组件尺寸（F-05：主要触控目标统一 ≥44px） */
             --size-control: 2.75rem;
-            --size-control-sm: 2.5rem;
-            --size-ball: 2.5rem;
+            --size-control-sm: 2.75rem;
+            --size-ball: 2.75rem;
             --size-chip: 1.75rem;
             --size-mini-ball: 1.5rem;
             --size-brand: 1.5rem;
@@ -121,8 +130,9 @@
             --z-sticky: 10;
             --z-skip: 60;
 
-            /* 版式 */
-            --container: 67.5rem;
+            /* 版式（F-02/F-04：桌面容器 80rem；登录页 72rem 双栏） */
+            --container: 80rem;
+            --container-auth: 72rem;
             --measure: 46em;
             --focus-outline: 2px solid var(--color-focus);
         }
@@ -212,6 +222,7 @@
             display: inline-flex;
             align-items: center;
             gap: var(--space-2);
+            min-height: var(--size-control);
             color: var(--color-text);
             font-size: var(--text-base);
             font-weight: var(--weight-strong);
@@ -254,7 +265,7 @@
         .top-nav__link[aria-current="page"] {
             background: var(--color-surface);
             color: var(--color-text);
-            box-shadow: var(--shadow-xs);
+            box-shadow: var(--shadow-xs), inset 0 0 0 1px var(--color-border-control);
         }
 
         /* ===== 页面标题区 ===== */
@@ -383,6 +394,13 @@
 
         .alert__body { min-width: 0; }
         .alert__body > :last-child { margin-bottom: 0; }
+        /* F-06：告警内段落继承语义文字色与字号，避免被 .auth-card p 染成灰色 */
+        .alert__body p {
+            margin: var(--space-2) 0 0;
+            color: inherit;
+            font-size: inherit;
+            line-height: 1.65;
+        }
         .alert strong { font-weight: var(--weight-strong); }
 
         .alert--success {
@@ -441,10 +459,10 @@
 
         .btn--secondary {
             background: var(--color-surface);
-            border-color: var(--color-border-strong);
+            border-color: var(--color-border-control);
             color: var(--color-text);
         }
-        .btn--secondary:hover { background: var(--color-surface-muted); border-color: var(--color-text-3); color: var(--color-text); }
+        .btn--secondary:hover { background: var(--color-surface-muted); border-color: var(--color-border-control-hover); color: var(--color-text); }
 
         .btn--ghost {
             padding: 0 var(--space-3);
@@ -461,7 +479,7 @@
             min-width: 0;
         }
 
-        .field:last-of-type { margin-bottom: 0; }
+        .field:last-child { margin-bottom: 0; }
 
         .field__label {
             display: flex;
@@ -488,7 +506,7 @@
 
         .mode-options {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
             gap: var(--space-3);
         }
 
@@ -497,14 +515,14 @@
             align-items: flex-start;
             gap: var(--space-3);
             padding: var(--space-3) var(--space-4);
-            border: 1px solid var(--color-border-strong);
+            border: 1px solid var(--color-border-control);
             border-radius: var(--radius-md);
             background: var(--color-surface);
             cursor: pointer;
             transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
         }
 
-        .mode-option:hover { border-color: var(--color-text-3); }
+        .mode-option:hover { border-color: var(--color-border-control-hover); }
 
         .mode-option input {
             flex: none;
@@ -555,7 +573,7 @@
             max-width: 22rem;
             min-height: var(--size-control);
             padding: 0 var(--space-3);
-            border: 1px solid var(--color-border-strong);
+            border: 1px solid var(--color-border-control);
             border-radius: var(--radius-md);
             background: var(--color-surface);
             color: var(--color-text);
@@ -565,7 +583,7 @@
             box-shadow: var(--shadow-inset);
         }
 
-        .select:hover { border-color: var(--color-text-3); }
+        .select:hover { border-color: var(--color-border-control-hover); }
 
         .select:focus-visible {
             border-color: var(--color-focus);
@@ -604,7 +622,7 @@
             justify-content: center;
             width: 100%;
             height: 100%;
-            border: 1px solid var(--color-border-strong);
+            border: 1px solid var(--color-border-control);
             border-radius: 50%;
             background: var(--color-surface);
             font-size: var(--text-sm);
@@ -619,7 +637,7 @@
 
         .ball:hover input:not(:disabled):not(:checked) + span {
             background: var(--color-surface-muted);
-            border-color: var(--color-text-3);
+            border-color: var(--color-border-control-hover);
         }
 
         .ball--red input:checked + span {
@@ -638,7 +656,7 @@
 
         .ball input:disabled + span {
             background: var(--color-surface-sunken);
-            border-color: var(--color-border);
+            border: 1px dashed var(--color-border-strong);
             color: var(--color-text-3);
         }
 
@@ -897,7 +915,7 @@
             gap: var(--space-2);
             margin: var(--space-4) 0 0;
             padding: var(--space-6) var(--space-4);
-            border: 1px dashed var(--color-border-strong);
+            border: 1px dashed var(--color-border-control);
             border-radius: var(--radius-md);
             background: var(--color-surface-muted);
             color: var(--color-text-2);
@@ -981,7 +999,9 @@
 
         .footer-note {
             max-width: var(--measure);
-            margin: var(--space-7) 0 0;
+            margin: var(--space-8) 0 0;
+            padding-top: var(--space-5);
+            border-top: 1px solid var(--color-border);
             color: var(--color-text-3);
             font-size: var(--text-sm);
             line-height: 1.75;
@@ -990,7 +1010,7 @@
         /* ===== 登录说明与失效提示：大字号、高对比，错误同时用图标与文字表达 ===== */
         .auth-card { padding: var(--space-6); }
         .auth-card .section-title { margin-bottom: var(--space-3); }
-        .auth-card p {
+        .auth-card > p {
             max-width: var(--measure);
             margin: var(--space-3) 0 0;
             color: var(--color-text-2);
@@ -1011,8 +1031,9 @@
             font-size: var(--text-base);
             line-height: 1.75;
         }
-        .auth-card .auth-actions { margin-top: var(--space-5); }
-        .auth-card .alert { font-size: var(--text-base); }
+        .auth-card .auth-actions { margin-top: var(--space-5); font-size: var(--text-base); }
+        .auth-card .alert { margin-top: var(--space-4); margin-bottom: 0; font-size: var(--text-base); }
+        .auth-card > .alert:first-child { margin-top: 0; }
         .auth-form { margin: var(--space-5) 0; }
         .auth-confirm-button {
             width: 100%;
@@ -1063,6 +1084,92 @@
             .numbers .mini-ball { flex: none; }
         }
 
+        /* ===== g-007 第二轮：桌面版式、分组、登录双栏与收尾 =====
+           F-02/F-03：统计表单在桌面拆为“条件 → 号码”两栏，自动选号拆为“方法 → 输入”两栏（§3.3 布局、§3.6 组间距）。
+           F-04：登录相关页面桌面采用 hero + 卡片双栏，长辈页正文 20px（§3.3 / §4.3）。
+           F-07：桌面 h1 40px、命中数字 40px（§4.1 字阶）。
+           F-08：页脚分隔、复制反馈图形、空态边界（§8.4 / §8.5）。 */
+        .filter-columns,
+        .auto-layout {
+            display: grid;
+            gap: var(--space-5);
+        }
+
+        .filter-columns > *,
+        .auto-layout > * { min-width: 0; }
+
+        .filter-col > .field:last-child,
+        .auto-method-col > .field:last-child { margin-bottom: 0; }
+
+        .method-panel { margin-top: 0; }
+
+        .mode-option { min-height: var(--size-control); }
+
+        .btn:active { transform: translateY(1px); }
+
+        /* 复制成功/失败：文字 + 图形 + 颜色三重表达（§5.7 / §8.4） */
+        .copy-feedback:not(:empty) {
+            display: inline-flex;
+            align-items: center;
+            gap: var(--space-1);
+        }
+        .copy-feedback:not(:empty)::before {
+            content: "✓";
+            font-weight: var(--weight-strong);
+        }
+        .copy-feedback--error:not(:empty)::before { content: "!"; }
+
+        /* 登录页：移动端单列、桌面双栏（hero 左、卡片右） */
+        .page--auth {
+            max-width: var(--container-auth);
+            display: grid;
+            gap: var(--space-5);
+        }
+        .page--auth .hero { margin: 0; }
+        .page--auth .lede { font-size: var(--text-lg); }
+        .page--auth > * { min-width: 0; }
+
+        @media (min-width: 64rem) {
+            .page { padding: var(--space-7) var(--space-6) var(--space-8); }
+
+            .site-header__inner { padding: var(--space-3) var(--space-6); }
+
+            h1 { font-size: var(--text-4xl); }
+
+            .hero { margin-bottom: var(--space-7); }
+            .lede { font-size: var(--text-lg); }
+
+            .result-card { padding: var(--space-6); }
+            .hit-count__num { font-size: var(--text-4xl); }
+            .results { margin-top: var(--space-6); }
+
+            .filter-columns {
+                grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+                column-gap: var(--space-6);
+                align-items: start;
+            }
+
+            .auto-layout {
+                grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+                column-gap: var(--space-6);
+                align-items: start;
+            }
+
+            .page--auth {
+                grid-template-columns: minmax(0, 1fr) minmax(0, 33rem);
+                column-gap: var(--space-7);
+                align-items: start;
+                padding-top: var(--space-7);
+            }
+            .page--auth .hero { padding-top: var(--space-4); }
+        }
+
+        @media (max-width: 40rem) {
+            .form-actions { align-items: stretch; }
+            .form-actions .btn { flex: 1 1 100%; }
+            .auth-actions .btn { width: 100%; }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             *,
             *::before,
@@ -1095,7 +1202,7 @@
     </div>
 </header>
 
-<main class="page" id="main">
+<main class="page {% block page_class %}{% endblock %}" id="main">
     {% block hero %}{% endblock %}
     {% block content %}{% endblock %}
     {% block footer %}{% endblock %}

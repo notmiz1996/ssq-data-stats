@@ -29,6 +29,8 @@
         <h2 class="section-title" id="auto-filter-title">选号条件</h2>
         <form method="post" action="{% url 'lottery:auto_pick' %}" id="auto-form">
             {% csrf_token %}
+            <div class="auto-layout">
+            <div class="auto-method-col">
             <fieldset class="field" aria-describedby="method-help">
                 <legend class="field__label">选号方法</legend>
                 <p class="field__help" id="method-help">五种方法单选；中六保四与中六保五共用红球池与蓝球输入区，保底级别由所选方法决定。所有方法单次最多 {{ max_tickets }} 注。</p>
@@ -45,6 +47,9 @@
                 </div>
             </fieldset>
 
+            </div>
+
+            <div class="auto-input-col">
             <div class="method-panel" data-methods="random">
                 <h3 class="section-heading">输入区：指定号码随机出号</h3>
                 <fieldset class="field" aria-describedby="random-red-help">
@@ -172,6 +177,9 @@
                         {% endfor %}
                     </div>
                 </fieldset>
+            </div>
+
+            </div>
             </div>
 
             <div class="form-actions">
