@@ -1,0 +1,84 @@
+# /etc/nginx/sites-available/ssq
+# 由 deploy/nginx-ssq.conf.example 复制；占位域名 lottery.example.com 必须全部替换。
+# 文件名放入 sites-enabled 后由 http {} 上下文包含，因此这里的 map 指令有效。
+#
+# 首次启用前必须先让证书文件存在（教程先执行 certbot certonly --nginx），
+# 否则 nginx -t 会因 ssl_certificate 文件不存在而失败。
+
+# 访问日志不记录 /enter/<token>/ 路径：一次性登录 token 属于凭据，避免进入日志。
+# 注意：Nginx 错误日志在极端情况下仍可能记录请求 URI，请限制日志读取权限与保留时间。
+map $request_uri $ssq_loggable {
+    default 1;
+    ~^/enter/ 0;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name lottery.example.com;
+
+    # 可选：使用 certbot certonly --webroot 时，ACME 校验文件放在此目录且不跳转。
+    # 本教程证书申请用 certbot --nginx（会自动加校验配置）；保留此 location 无害。
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # 其余所有 HTTP 访问（包括首页、/admin/、/enter/<token>/）统一跳转到 HTTPS。
+    # 跳转放在 location 内而不是 server 级 return，避免挡住上面 ACME 校验路径。
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name lottery.example.com;
+
+    # 证书由 Certbot 申请；路径中的域名需与实际域名一致。
+    ssl_certificate     /etc/letsencrypt/live/lottery.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/lottery.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    access_log /var/log/nginx/ssq.access.log combined if=$ssq_loggable;
+    error_log /var/log/nginx/ssq.error.log;
+
+    # Django collectstatic 的输出（STATIC_ROOT = BASE_DIR / "staticfiles"）。
+    # 目录权限需让 www-data 可读（教程中用 collectstatic 后检查）。
+    location /static/ {
+        alias /srv/ssq-data-stats/staticfiles/;
+        access_log off;
+        expires 7d;
+    }
+
+    # 可选：只允许自己的固定出口 IP 访问 Django 管理后台。
+    # 取消注释并替换 203.0.113.10；若不知道稳定出口 IP，请保持注释，使用强密码 + HTTPS。
+    # location /admin/ {
+    #     allow 203.0.113.10;
+    #     deny all;
+    #     proxy_pass http://127.0.0.1:8000;
+    #     proxy_set_header Host $host;
+    #     proxy_set_header X-Forwarded-Proto $scheme;
+    #     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    #     proxy_set_header X-Real-IP $remote_addr;
+    #     proxy_read_timeout 75s;
+    # }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        # 覆盖客户端传入的同名头：Host 用实际访问域名，协议由 Nginx 终止 TLS 后决定。
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_redirect off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 75s;
+        # 应用首次同步官方接口可能等待数秒（应用自身超时 15 秒），这里留足余量。
+        proxy_read_timeout 75s;
+    }
+}

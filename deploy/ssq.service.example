@@ -1,0 +1,40 @@
+# /etc/systemd/system/ssq.service
+# 由 deploy/ssq.service.example 复制并修改；占位路径/用户必须与教程一致。
+# 安装：
+#   sudo install -m 644 deploy/ssq.service.example /etc/systemd/system/ssq.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ssq
+[Unit]
+Description=SSQ lottery statistics (Django + Gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 专用系统用户；与教程中的 useradd 命令一致。
+User=ssq
+Group=ssq
+WorkingDirectory=/srv/ssq-data-stats
+# 环境变量文件由 root 读取后注入进程，文件建议 600 root:root；不要把密钥写进本单元。
+EnvironmentFile=/etc/ssq/ssq.env
+# 只监听 127.0.0.1:8000，公网只暴露 Nginx 的 80/443；不要 --bind 0.0.0.0。
+# --timeout 60：Gunicorn worker 超时；应用访问官方接口自身的超时是 15 秒。
+# --access-logfile /dev/null：避免 /enter/<token>/ 路径写入 Gunicorn 访问日志；Nginx 访问日志另做了 /enter/ 过滤。
+ExecStart=/srv/ssq-data-stats/.venv/bin/gunicorn ssq_project.wsgi:application \
+    --bind 127.0.0.1:8000 \
+    --workers 2 \
+    --timeout 60 \
+    --graceful-timeout 30 \
+    --access-logfile /dev/null \
+    --error-logfile - \
+    --capture-output
+Restart=on-failure
+RestartSec=5
+
+# 基础加固；若实际部署路径在 /home 等目录，不要额外加 ProtectHome=true（会阻止服务读取代码）。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

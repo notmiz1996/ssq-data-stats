@@ -1,0 +1,6 @@
+# 生产环境依赖：在服务器虚拟环境中安装
+#   python -m pip install -r requirements-production.txt
+# 包含 requirements.txt（Django、segno），并额外固定 Gunicorn 版本。
+# Gunicorn 仅用于 Linux 生产部署；本地 Windows 开发安装 requirements.txt 即可。
+-r requirements.txt
+gunicorn==27.0.1
