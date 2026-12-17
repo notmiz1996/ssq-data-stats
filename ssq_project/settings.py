@@ -20,6 +20,13 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
+# 反向代理 HTTPS 识别：默认关闭。仅在应用只经可信反向代理（如 Nginx）访问、
+# 且代理会覆盖 X-Forwarded-Proto 时才设 DJANGO_TRUST_PROXY_SSL=1。
+# 若直接暴露应用或代理不覆盖该头，开启后客户端可伪造 HTTPS 状态，切勿开启。
+TRUST_PROXY_SSL = os.environ.get("DJANGO_TRUST_PROXY_SSL", "0") == "1"
+if TRUST_PROXY_SSL:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -110,6 +117,9 @@ USE_TZ = True
 
 
 STATIC_URL = "static/"
+
+# collectstatic 的输出目录；由 Nginx 直接提供 /static/，目录已被 .gitignore 忽略。
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
