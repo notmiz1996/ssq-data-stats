@@ -1,0 +1,119 @@
+{% extends "admin/change_list.html" %}
+{% load i18n admin_urls %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .login-admin { margin: 0 0 24px; max-width: 60rem; }
+    .login-admin h1 { margin: 0 0 8px; }
+    .login-admin > p { margin: 0 0 16px; }
+    .login-admin-panel {
+      margin: 0 0 16px;
+      padding: 16px 20px;
+      border: 1px solid var(--hairline-color, #e8e8e8);
+      border-radius: 4px;
+      background: var(--body-bg, #fff);
+      color: var(--body-fg, #333);
+    }
+    .login-admin-panel h2 { margin: 0 0 8px; font-size: 1.05rem; }
+    .login-admin-panel p { margin: 0 0 12px; line-height: 1.6; }
+    .login-admin-panel code { word-break: break-all; }
+    .login-admin-panel form { margin: 0; }
+    .login-admin-panel input[type="checkbox"] { vertical-align: middle; margin: 0 6px 0 0; }
+    .login-admin-panel label { line-height: 1.6; }
+    .login-admin-actions { margin: 12px 0 0; }
+    .login-admin-panel button[type="submit"] {
+      padding: 8px 16px;
+      border: 1px solid var(--primary, #1d2c42);
+      border-radius: 4px;
+      background: var(--primary, #1d2c42);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .login-admin-panel button[type="submit"]:hover { filter: brightness(1.15); }
+    .login-admin-error {
+      margin: 0 0 16px;
+      padding: 12px 16px;
+      border-left: 4px solid var(--error-fg, #ba2121);
+      background: var(--message-error-bg, #ffefef);
+      color: var(--body-fg, #333);
+      line-height: 1.6;
+    }
+    .login-admin-warning {
+      padding: 8px 12px;
+      border-left: 4px solid var(--error-fg, #ba2121);
+      background: var(--message-warning-bg, #ffc);
+      color: var(--body-fg, #333);
+    }
+    .login-admin-result input[type="text"] {
+      width: 100%;
+      max-width: 100%;
+      margin-top: 4px;
+      padding: 6px 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.95rem;
+    }
+    .login-admin-qr { margin: 12px 0; }
+    .login-admin-qr img { display: block; max-width: 100%; height: auto; border: 1px solid var(--hairline-color, #e8e8e8); }
+  </style>
+{% endblock %}
+
+{% block content %}
+<div class="login-admin">
+  <h1>登录链接管理</h1>
+  <p>一次性登录链接与二维码相当于登录凭据，请只发给使用者本人。明文链接和二维码只在“生成”后的本次响应中显示，不会保存到数据库、应用日志或磁盘；刷新/离开后无法再次查看。</p>
+
+  {% if login_generate_error %}
+    <div class="login-admin-error" role="alert">{{ login_generate_error }}</div>
+  {% endif %}
+
+  {% if login_generated %}
+    <section class="login-admin-panel login-admin-result" aria-labelledby="login-generated-title">
+      <h2 id="login-generated-title">新的登录链接已生成，请立即复制或保存</h2>
+      <p class="login-admin-warning">下面的完整链接和二维码只显示这一次；刷新或离开本页后将无法再次查看（列表里只保留脱敏的 token 哈希）。请现在复制链接或下载二维码，发送后不要公开转发。</p>
+      <p>
+        <label for="login-generated-url"><strong>完整登录链接</strong></label>
+        <input id="login-generated-url" type="text" readonly value="{{ login_generated.url }}" onclick="this.select()" aria-describedby="login-generated-hint">
+        <span id="login-generated-hint" class="help">点击输入框可全选，或手动复制。链接第一次打开只显示确认页，点击“点击登录”后才生效。</span>
+      </p>
+      <p>过期时间：{{ login_generated.expires_at }}（Asia/Shanghai，默认 24 小时，仅可使用一次）</p>
+      <div class="login-admin-qr">
+        <img src="{{ login_generated.qr_data_uri }}" width="240" height="240" alt="登录二维码：内容与上方完整登录链接完全一致">
+      </div>
+      <p><a href="{{ login_generated.qr_data_uri }}" download="login-qr.png">下载二维码 PNG（同一张二维码）</a></p>
+      <p class="help">二维码仅在内存中生成并内嵌在本页，不会写入仓库或服务器磁盘。</p>
+    </section>
+  {% endif %}
+
+  <section class="login-admin-panel" aria-labelledby="login-generate-title">
+    <h2 id="login-generate-title">生成新的登录链接</h2>
+    <p>
+      基础 URL：
+      {% if login_base_url %}<code>{{ login_base_url }}</code>{% else %}<strong>未配置</strong>{% endif %}
+      （读取环境变量 <code>LOGIN_BASE_URL</code> / <code>PUBLIC_BASE_URL</code> 或 settings 中的 <code>LOGIN_BASE_URL</code>；不会使用请求 Host 头推断。缺失或非法时不会创建链接。）
+    </p>
+    <form method="post" action="{% url 'admin:lottery_logintoken_changelist' %}">
+      {% csrf_token %}
+      <button type="submit" name="_generate_login_link" value="1">生成新的登录链接</button>
+      <span class="help">每次生成都会新增一条记录（旧链接不被覆盖），可重复生成以支持多台设备。</span>
+    </form>
+  </section>
+
+  <section class="login-admin-panel" aria-labelledby="login-revoke-title">
+    <h2 id="login-revoke-title">撤销全部访问</h2>
+    <p>撤销所有<strong>未使用</strong>的一次性登录链接，并注销所有通过登录链接建立的应用登录会话。设备需要重新获取新链接才能访问应用；当前及其他管理后台（Django admin）登录不受影响、不会被注销。此操作不可撤销。</p>
+    <form method="post" action="{% url 'admin:lottery_logintoken_changelist' %}">
+      {% csrf_token %}
+      <p class="login-admin-actions">
+        <label>
+          <input type="checkbox" name="confirm_revoke" value="1">
+          我确认撤销全部访问（所有未使用链接失效，所有已登录设备需重新获取链接）
+        </label>
+      </p>
+      <button type="submit" name="_revoke_all_access" value="1">撤销全部访问</button>
+    </form>
+  </section>
+</div>
+{{ block.super }}
+{% endblock %}

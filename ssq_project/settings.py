@@ -31,12 +31,27 @@ INSTALLED_APPS = [
     "lottery",
 ]
 
+
+def _env_positive_int(name: str, default: int) -> int:
+    """读取正整数环境变量；非法或非正数时回退默认值。"""
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # 放在 SessionMiddleware 之前：响应阶段晚于会话写入，才能补上 Secure 属性。
+    "lottery.middleware.LotterySecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    # 在 CommonMiddleware/CSRF 之前拦截未登录访问（含 POST），统一跳转登录说明页。
+    "lottery.middleware.LotteryLoginGateMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "lottery.middleware.LotterySessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -97,3 +112,30 @@ USE_TZ = True
 STATIC_URL = "static/"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# ---------------------------------------------------------------------------
+# 访问登录（一次性登录链接 + 长期记住设备）
+# ---------------------------------------------------------------------------
+# 一次性登录链接默认 24 小时过期；登录后的会话默认 365 天，每次访问自动续期。
+# 均可通过环境变量覆盖，README 中有说明。
+LOGIN_TOKEN_TTL_HOURS = _env_positive_int("LOTTERY_TOKEN_TTL_HOURS", 24)
+LOGIN_SESSION_DAYS = _env_positive_int("LOTTERY_SESSION_DAYS", 365)
+LOGIN_SESSION_AGE_SECONDS = LOGIN_SESSION_DAYS * 24 * 60 * 60
+
+# 生成登录链接时的基础 URL；命令行 --base-url 优先，其次 LOGIN_BASE_URL / PUBLIC_BASE_URL。
+LOGIN_BASE_URL = (
+    os.environ.get("LOGIN_BASE_URL")
+    or os.environ.get("PUBLIC_BASE_URL")
+    or ""
+).strip()
+
+# 会话 cookie：HttpOnly + SameSite=Lax；本地 HTTP（DEBUG=1）不设 Secure，
+# 生产（DEBUG=0）或 DJANGO_SECURE_COOKIES=1 时设置 Secure。
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = (
+    os.environ.get("DJANGO_SECURE_COOKIES", "0") == "1" or not DEBUG
+)
+# CSRF cookie 与生产 HTTPS 保持一致（使用表单的 POST 仍可工作）。
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+CSRF_COOKIE_SAMESITE = "Lax"

@@ -1,0 +1,38 @@
+{% extends "lottery/base.html" %}
+
+{% block title %}需要专属登录链接{% endblock %}
+
+{% block hero %}
+    <header class="hero">
+        <p class="eyebrow">家人专属 · 首次登录</p>
+        <h1>请使用家人发给你的专属登录链接</h1>
+        <p class="lede">本页面是家人专用的入口。打开家人发来的专属链接或扫描二维码，这台设备就会被长期记住。</p>
+    </header>
+{% endblock %}
+
+{% block content %}
+    <section class="card auth-card" aria-labelledby="login-help-title">
+        <h2 class="section-title" id="login-help-title">怎么登录</h2>
+        <ol class="auth-steps">
+            <li>找到家人发给你的专属链接或二维码。</li>
+            <li>点击链接，或用手机扫描二维码，打开确认页后点击“点击登录”按钮。</li>
+            <li>登录成功后，这台设备会被记住；以后直接打开首页即可，不需要每次输入。</li>
+        </ol>
+
+        <div class="alert alert--info" role="status">
+            <span class="alert__icon" aria-hidden="true">i</span>
+            <div class="alert__body">
+                <strong>关于专属链接</strong>
+                <p>专属链接只能使用一次，默认 24 小时内有效；每台设备需要各自的一条链接。</p>
+            </div>
+        </div>
+
+        <p class="auth-note">如果链接打不开、已经过期或已经使用过，请联系家人重新生成。为避免误触，页面不提供退出按钮；如需停用所有设备，请让家人执行撤销命令。</p>
+
+        {% if request.session.lottery_authenticated %}
+            <p class="auth-actions">
+                <a class="btn btn--primary" href="{% url 'lottery:index' %}">你已登录，前往首页</a>
+            </p>
+        {% endif %}
+    </section>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""数据库模型：双色球开奖记录。"""
+"""数据库模型：双色球开奖记录与一次性登录链接。"""
 
 from __future__ import annotations
 
@@ -114,3 +114,25 @@ class Draw(models.Model):
             )
         self.full_clean()
         return super().save(*args, **kwargs)
+
+
+class LoginToken(models.Model):
+    """一次性登录链接。
+
+    原始 token 只在生成命令输出中出现一次；数据库只保存其 SHA-256 哈希。
+    消费使用带条件的原子 UPDATE，确保同一链接在并发下也只能成功一次。
+    """
+
+    token_hash = models.CharField("token 哈希", max_length=64, unique=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    expires_at = models.DateTimeField("过期时间")
+    used_at = models.DateTimeField("使用时间", null=True, blank=True)
+    revoked_at = models.DateTimeField("撤销时间", null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "登录链接"
+        verbose_name_plural = "登录链接"
+
+    def __str__(self) -> str:
+        return f"登录链接 #{self.pk}（{self.created_at:%Y-%m-%d %H:%M}）"

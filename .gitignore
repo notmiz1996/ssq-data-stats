@@ -12,3 +12,10 @@ db.sqlite3
 db.sqlite3-journal
 staticfiles/
 .env
+
+# 本地生成的登录二维码（由 `manage.py create_login_link --qr` 产生，不入库）
+login-qr/
+*.login-qr.png
+*.login-qr.svg
+qr-*.png
+qr-*.svg

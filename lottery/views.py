@@ -9,6 +9,17 @@ from django.contrib import messages
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST, require_http_methods
 
+from .access import (
+    TOKEN_EXPIRED,
+    TOKEN_INVALID,
+    TOKEN_OK,
+    TOKEN_REVOKED,
+    TOKEN_USED,
+    consume_login_token,
+    establish_login_session,
+    inspect_login_token,
+    lottery_login_required,
+)
 from .models import BLUE_MAX, BLUE_MIN, MIN_ISSUE, RED_MAX, RED_MIN, Draw
 from .picker import (
     COVER_MAX_POOL,
@@ -83,6 +94,28 @@ DEFAULT_HINT = (
     "红区和蓝区会分别给出命中次数与命中明细。"
     "红区默认按“相邻”模式统计，可切换为“全部出现”。"
 )
+
+# 一次性登录链接失败原因对应的友好中文提示（不泄露记录细节，不 500）。
+LOGIN_FAILURE_MESSAGES = {
+    TOKEN_EXPIRED: (
+        "登录链接已过期",
+        "这个专属登录链接已超过有效期。请让家人重新生成一个新的专属链接。",
+    ),
+    TOKEN_USED: (
+        "登录链接已使用",
+        "这个专属登录链接已经使用过一次，不能再次使用。"
+        "如果换了设备，请让家人为你生成新的链接。",
+    ),
+    TOKEN_REVOKED: (
+        "登录链接已撤销",
+        "这个专属登录链接已被撤销。请让家人重新生成一个专属链接。",
+    ),
+    TOKEN_INVALID: (
+        "登录链接无效",
+        "没有找到这个专属登录链接。请确认链接完整，"
+        "或请家人重新生成一个专属登录链接。",
+    ),
+}
 
 
 class QueryInputError(ValueError):
@@ -172,6 +205,44 @@ def _validate_start_issue(
     return None
 
 
+def login_help(request):
+    """未登录说明页：提示使用家人发来的专属链接（公开页面，无业务数据）。"""
+    return render(request, "lottery/login_help.html")
+
+
+def _login_failure_response(request, result: str):
+    title, message = LOGIN_FAILURE_MESSAGES.get(
+        result, LOGIN_FAILURE_MESSAGES[TOKEN_INVALID]
+    )
+    return render(
+        request,
+        "lottery/login_message.html",
+        {"title": title, "message": message},
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def login_enter(request, token):
+    """一次性登录入口。
+
+    GET 只展示确认页（非消费性校验），避免微信/短信/安全软件预览把链接用掉；
+    用户点击“点击登录”后 POST 才原子消费 token、建立长期会话并跳转首页。
+    """
+    if request.method == "GET":
+        result = inspect_login_token(token)
+        if result != TOKEN_OK:
+            return _login_failure_response(request, result)
+        return render(request, "lottery/login_confirm.html")
+
+    result = consume_login_token(token)
+    if result != TOKEN_OK:
+        return _login_failure_response(request, result)
+    establish_login_session(request)
+    # 302 跳转到首页，地址栏不再保留 /enter/<token>/。
+    return redirect("lottery:index")
+
+
+@lottery_login_required
 def index(request):
     # 每次打开/刷新页面都自动检查并补齐最新开奖；失败时保留本地数据并提示。
     sync_report = None
@@ -280,6 +351,7 @@ def index(request):
     return render(request, "lottery/index.html", context)
 
 
+@lottery_login_required
 @require_POST
 def refresh(request):
     """手动“立即更新”按钮：成功后回到首页；失败保留数据并提示。"""
@@ -398,6 +470,7 @@ def _try_auto_generate(errors: list[str], generator: Callable[[], Any]):
         return None
 
 
+@lottery_login_required
 @require_http_methods(["GET", "POST"])
 def auto_pick(request):
     """自动选号页：独立于历史开奖数据，不触发官方接口同步。"""

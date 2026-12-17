@@ -6,6 +6,7 @@ from django.test import TestCase
 from lottery.models import Draw
 from lottery.services import SyncError, SyncReport
 from lottery.services import sync_draws as real_sync_draws
+from lottery.tests.helpers import login_test_client
 
 
 def make_draw(issue, day, reds, blue):
@@ -46,13 +47,15 @@ class ViewTests(TestCase):
         self.sync_patcher = patch("lottery.views.sync_draws", self.sync_mock)
         self.sync_patcher.start()
         self.addCleanup(self.sync_patcher.stop)
+        # g-006：受保护页面改用已登录 client 访问；断言本身保持不变。
+        login_test_client(self.client)
 
     def get_page(self, params=None, **kwargs):
         return self.client.get("/", params or {}, **kwargs)
 
     # ---------- 首页与自动更新 ----------
 
-    def test_homepage_is_accessible_without_login_and_triggers_sync(self):
+    def test_homepage_is_accessible_with_login_and_triggers_sync(self):
         response = self.get_page()
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "lottery/index.html")

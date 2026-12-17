@@ -1,0 +1,33 @@
+{% extends "lottery/base.html" %}
+
+{% block title %}确认登录{% endblock %}
+
+{% block hero %}
+    <header class="hero">
+        <p class="eyebrow">首次登录 · 最后一步</p>
+        <h1>点击下方按钮登录</h1>
+        <p class="lede">家人已经为你准备好了专属登录链接。为确认是本人操作，请点击下方的大按钮；登录后这台设备会被长期记住。</p>
+    </header>
+{% endblock %}
+
+{% block content %}
+    <section class="card auth-card" aria-labelledby="login-confirm-title">
+        <h2 class="section-title" id="login-confirm-title">确认在这台设备上登录</h2>
+        <p>点击“点击登录”后，这台设备会长期保持登录，以后直接打开首页即可，不需要每次输入。</p>
+
+        <form method="post" action="" class="auth-form">
+            {% csrf_token %}
+            <button type="submit" class="btn btn--primary auth-confirm-button">点击登录</button>
+        </form>
+
+        <div class="alert alert--info" role="status">
+            <span class="alert__icon" aria-hidden="true">i</span>
+            <div class="alert__body">
+                <strong>安全提示</strong>
+                <p>仅仅打开这个页面还不会使用登录链接；只有点击上面的按钮才会完成登录。链接只能使用一次，请只发给家人本人。</p>
+            </div>
+        </div>
+
+        <p class="auth-note">如果这不是你本人的操作，请不要点击按钮，直接关闭页面即可。</p>
+    </section>
+{% endblock %}
