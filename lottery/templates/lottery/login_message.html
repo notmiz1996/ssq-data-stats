@@ -2,10 +2,13 @@
 
 {% block title %}{{ title }}{% endblock %}
 
+{% block page_class %}page--auth{% endblock %}
+
 {% block hero %}
     <header class="hero">
         <p class="eyebrow">登录链接提示</p>
-        <h1>{{ title }}</h1>
+        <h1 id="login-message-title">{{ title }}</h1>
+        <p class="lede">这个链接现在不能使用。请按下面的说明处理，或让家人重新生成一条专属登录链接。</p>
     </header>
 {% endblock %}
 
@@ -14,7 +17,6 @@
         <div class="alert alert--error" role="alert">
             <span class="alert__icon" aria-hidden="true">!</span>
             <div class="alert__body">
-                <strong id="login-message-title">{{ title }}</strong>
                 <p>{{ message }}</p>
             </div>
         </div>
@@ -22,7 +24,7 @@
         <p class="auth-note">如果你还没有登录，请让家人重新生成一个专属登录链接；如果换了设备，也需要一条新的链接。</p>
 
         <p class="auth-actions">
-            <a class="btn btn--secondary" href="{% url 'lottery:login_help' %}">查看登录说明</a>
+            <a class="btn btn--primary" href="{% url 'lottery:login_help' %}">查看登录说明</a>
         </p>
     </section>
 {% endblock %}
