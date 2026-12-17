@@ -1,6 +1,6 @@
 # 双色球开奖数据与选号命中统计
 
-> **要部署到云服务器？** 请直接看 **[《云服务器部署与使用教程》](docs/云服务器部署与使用教程.md)**：Ubuntu 22.04/24.04 + Nginx + Certbot/HTTPS + Gunicorn + systemd + SQLite 的完整步骤，含首次启动验收、面向长辈的使用说明、备份/更新/回滚、常见故障排查与安全清单；配套模板在 [`deploy/`](deploy/)。
+> **要部署到云服务器？** 请直接看 **[《云服务器部署与使用教程》](docs/云服务器部署与使用教程.md)**：Ubuntu 22.04/24.04 + Nginx + Certbot/HTTPS + Gunicorn + systemd + SQLite 的完整步骤，含首次启动验收、面向长辈的使用说明、备份/更新/回滚、常见故障排查与安全清单；配套模板在 [`deploy/`](deploy/)。实际服务器 `ssq.sailtoeasy.cn`（项目在 `/home/ubuntu/codes/ssq-data-stats`、用户 `ubuntu`）可走教程第 10 节的一键脚本 `deploy/setup_ssq.sailtoeasy.cn.sh`。
 
 一个 Django Web 小工具：自动同步中国福利彩票官方双色球开奖数据（官网最早可查 2013001 期至今），按所选红球、蓝球与起始期号统计历史命中次数并列出命中明细；顶部另设独立的「自动选号」页签，可按五种方法生成号码。应用页面需要家人生成的一次性登录链接（或对应二维码）访问，首次打开确认页并点击“点击登录”后长期记住该设备；家人可在 Django 管理后台的「登录链接管理」页面或管理命令中生成链接/二维码并撤销访问。不提供预测或投注功能。
 
@@ -77,11 +77,20 @@ python manage.py sync_ssq --full
 完整步骤见 **[《云服务器部署与使用教程》](docs/云服务器部署与使用教程.md)**（Ubuntu 22.04/24.04 + Nginx + Certbot/HTTPS + Gunicorn + systemd + SQLite，含首次启动验收、给长辈的使用教程、备份/更新/回滚、故障排查与安全清单）。仓库同时提供：
 
 - `deploy/ssq.service.example`、`deploy/nginx-ssq.conf.example`、`deploy/ssq.env.example`：与教程命令、路径、用户、环境变量一致的占位模板，不含真实密码/密钥/token/IP；
+- `deploy/setup_ssq.sailtoeasy.cn.sh`、`deploy/nginx-ssq.sailtoeasy.cn.conf`：实际服务器 `ssq.sailtoeasy.cn` 的一键部署脚本与 Nginx 站点（项目 `/home/ubuntu/codes/ssq-data-stats`、用户 `ubuntu`；默认使用 `/etc/nginx/conf.d/ssq.sailtoeasy.cn_nginx/` 的实际证书，找不到完整一对时回退 Let's Encrypt）。执行命令：
+
+  ```bash
+  cd /home/ubuntu/codes/ssq-data-stats
+  sudo bash deploy/setup_ssq.sailtoeasy.cn.sh --dry-run   # 先看步骤，不改系统
+  sudo bash deploy/setup_ssq.sailtoeasy.cn.sh
+  ```
+
+  详见教程第 10 节（证书选择、旧 Nginx 备份/回滚、旧 runserver 处理、admin/登录链接与验收）；
 - `requirements-production.txt`：`-r requirements.txt` + `gunicorn==27.0.1`；
-- `settings.py`：新增 `STATIC_ROOT = BASE_DIR / "staticfiles"`（已被 `.gitignore` 忽略，供 `collectstatic` 与 Nginx 静态 alias 使用）；新增默认关闭的 `DJANGO_TRUST_PROXY_SSL` 环境开关，**仅当值精确为 `1`** 时才启用 `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`，必须在可信反向代理后使用，不无条件信任 `X-Forwarded-Proto`；
+- `settings.py`：新增 `STATIC_ROOT = BASE_DIR / "staticfiles"`（已被 `.gitignore` 忽略，供 `collectstatic` 与 Nginx 静态 alias 使用）；新增默认关闭的 `DJANGO_TRUST_PROXY_SSL` 环境开关，**仅当值精确为 `1`** 时才启用 `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`，必须在可信反向代理后使用，不无条件信任 `X-Forwarded-Proto`。注意 Gunicorn 27 默认信任来自回环地址的代理头，推荐栈端到端运行时可能已识别 HTTPS；该开关仍保留为 Django 侧显式防御；
 - 生产环境务必 `DJANGO_DEBUG=0`、HTTPS 域名、强随机 `DJANGO_SECRET_KEY`、准确的 `DJANGO_ALLOWED_HOSTS` 与 `LOGIN_BASE_URL`，并只开放 SSH/80/443；不要把密钥、密码、token 或填写后的环境变量文件提交到 Git。
 
-本仓库只提供教程与示例配置，**未执行真实云服务器部署**；`deploy/` 示例中的占位域名、路径、用户必须在实际部署时替换。
+本仓库提供教程、通用占位模板以及针对实际服务器 `ssq.sailtoeasy.cn` 的专用脚本/配置，**未执行真实云服务器部署**；通用模板中的占位域名、路径、用户必须在实际部署时替换，实际服务器脚本中的域名/路径/证书路径按已确认环境固定。仓库不包含真实私钥、证书内容、密码或 token。
 
 ## 访问登录（一次性链接与二维码）
 
@@ -143,7 +152,7 @@ python manage.py revoke_access
 - 生产环境设 `DJANGO_DEBUG=0`，会话 cookie 会自动带 `Secure`；也可用 `DJANGO_SECURE_COOKIES=1` 强制开启。生产环境必须通过 **HTTPS** 访问（建议在 Nginx 等反向代理终止 TLS 后转发给 Django），否则带 Secure 的 cookie 不会被浏览器发送，登录状态无法保持。CSRF cookie 也随生产模式设为 Secure。
 - 生产环境同时建议设置强随机的 `DJANGO_SECRET_KEY` 和准确的 `DJANGO_ALLOWED_HOSTS`（例如 `lottery.example.com`）。
 - 登录入口、登录说明页和受保护应用页面的响应带 `Referrer-Policy: origin`、`Cache-Control: no-store`、`X-Robots-Tag: noindex`；`origin` 只发送 `scheme://host[:port]`，不包含 `/enter/<token>/` 的路径与 token。这里不用 `no-referrer`：真实 Chromium/Edge 在 `no-referrer` 文档中提交表单会发送 `Origin: null`，被 Django CSRF 来源校验拒绝（403），会影响确认页“点击登录”、自动选号与“立即更新”等 POST。应用代码不打印 token（但 Web 服务器/反向代理的访问日志可能记录 URL 路径，部署时请留意日志权限与保留策略）。
-- 本仓库提供云服务器部署教程与示例配置（见 [《云服务器部署与使用教程》](docs/云服务器部署与使用教程.md)），但**未执行真实云服务器/Nginx/HTTPS 证书部署**。部署时请将 `LOGIN_BASE_URL` 设置为最终 HTTPS 域名，按教程设置 `DJANGO_ALLOWED_HOSTS`、`DJANGO_TRUST_PROXY_SSL=1`，并执行 `collectstatic`（`settings.py` 已配置 `STATIC_ROOT`）。
+- 本仓库提供云服务器部署教程与示例配置（见 [《云服务器部署与使用教程》](docs/云服务器部署与使用教程.md)），但**未执行真实云服务器/Nginx/HTTPS 证书部署**。部署时请将 `LOGIN_BASE_URL` 设置为最终 HTTPS 域名，按教程设置 `DJANGO_ALLOWED_HOSTS`、`DJANGO_TRUST_PROXY_SSL=1`，并执行 `collectstatic`（`settings.py` 已配置 `STATIC_ROOT`）。实际服务器 `ssq.sailtoeasy.cn` 可直接用教程第 10 节的一键脚本（`deploy/setup_ssq.sailtoeasy.cn.sh`）；脚本默认使用 `/etc/nginx/conf.d/ssq.sailtoeasy.cn_nginx/` 的实际证书，找不到完整一对时回退 Let's Encrypt。
 
 ### 6. 二维码依赖与已知限制
 
@@ -306,7 +315,7 @@ python manage.py test
 - 访问登录：命令生成（基础 URL 来自参数/环境变量、缺失或非法 URL 报错且不留下链接、默认 24 小时与 `--ttl-hours`、token ≥32 字节熵且数据库只存 SHA-256 哈希、哈希唯一约束、可多次生成互不覆盖）；二维码（PNG 与 SVG 文件、文件内容与“完整登录 URL 原样编码”的 segno 产物逐字节一致、URL 改动负向对照、文件路径输出、非法扩展名与写入失败不留下可用 token）；首次登录（有效链接 GET 返回 200 确认页、token 未消费、不建立会话且不下发 session cookie、页面含 POST 到同一 URL 的表单与 CSRF token、反复 GET 仍有效；POST 后原子消费、`used_at` 落库、302 跳转 `/` 且 Location 不含 token、长期会话 cookie 的 HttpOnly/SameSite=Lax/有效期、DEBUG=0 与显式 Secure 开关下带 Secure、本地 DEBUG=1 可登录、GET 不轮换 session key 而 POST 成功后才轮换）；并发消费（两个线程都通过预检查后同时消费同一 token，只有一个成功、另一个得到“已使用”，且 `used_at` 只落一次）；失效路径（无论 GET 或 POST，无效/过期/已使用/已撤销均友好中文提示、不 500、不显示业务数据、不回显 token、不在失败响应中建立登录会话；同一链接第二次 POST 提示已使用）；访问控制（未登录访问 `/`、`/auto/`、POST `/refresh/` 跳转 `/login/` 且不触发同步，含强制 CSRF 校验时未登录 POST `/refresh/` 仍在 CSRF 前被引导到登录页、已登录但无 CSRF 的 POST 仍被拒绝、未登录 POST `/enter/<token>/` 无 CSRF 时 403 且不消费 token、先 GET 拿 CSRF token 后即可正常登录、`/login/` 公开、登录后可用、主界面无退出/注销入口、admin 登录不受影响）；会话续期（手动把会话有效期改短后访问页面，续回约 365 天并重新下发 cookie）；撤销命令（未使用链接全部失效、所有 lottery 会话注销、非 lottery/admin 会话保留）；多设备各自链接与旧链接不可复用；登录相关响应安全头；完整开关组合下有/无 Secure 的验证；
 - 应用侧浏览器 Origin/CSRF 回归：强制 CSRF 校验且带同源 `Origin` 的 POST 在登录确认（`/enter/<token>/`）、自动选号 `/auto/`（随机方法 1 注）与 `/refresh/` 均成功（分别 302/200/302，不出现 403），确认页、自动选号页 GET 与相关 POST 响应 `Referrer-Policy` 为 `origin` 而非 `no-referrer`；`Origin: null` 即使带有效 CSRF token 仍被拒绝（403），登录确认不消费 token、`/refresh/` 不触发同步；另用真实 Edge 浏览器走通确认页点击登录→首页、重复链接提示已使用、自动选号 POST、`/refresh/` POST、admin 生成链接在该浏览器登录成功、admin 撤销并保留 admin 会话；
 - Django admin 登录链接管理：匿名访问列表/新增/生成/撤销被跳转 admin 登录且不产生记录；普通 staff 即使被授予全部 `LoginToken` 模型权限仍被 403 拒绝、不生成也不撤销；admin 自身账号登录后可用，且 admin 登录与应用登录互不替代；只读列表显示创建/过期/使用/撤销时间与四种状态、只显示脱敏哈希、不出现原始 token/旧二维码 data URI、完整哈希也不显示；无新增/编辑/删除表单（add/change/delete 返回 403、POST 修改哈希被拒且原哈希不变、详情页无保存按钮）；生成成功在同一响应显示完整 URL 与 PNG data URI（data URI 解码后的二维码与按完整 URL 生成的 segno 产物逐字节一致，URL 多加字符则不同）、下载入口、默认 24 小时、明文 URL 仅在该次响应出现且不落库（数据库只留哈希）、后续列表不再出现该 URL/二维码、生成的链接仍走确认页 GET 不消费/POST 才登录流程；重复生成互不覆盖且第二次响应不回显旧链接；基础 URL 来自 settings 或 `LOGIN_BASE_URL`/`PUBLIC_BASE_URL` 环境变量，缺失/非法（非 http(s)、带查询串）时给出明确提示且不创建 token/二维码，二维码生成失败不留下 token；缺失基础 URL 或配置了其他基础 URL 时均不采信请求 Host 头；生成与撤销 POST 未带 CSRF token 时 403 且无副作用；带同源 `Origin`（模拟真实浏览器）且 CSRF token 有效时生成 200、撤销 302，生成成功页的 `Referrer-Policy` 为 `same-origin` 且仍带两个表单、可继续提交撤销，`Origin: null` 即使 CSRF token 有效也仍被拒绝（未用 `CSRF_TRUSTED_ORIGINS` 放宽）；撤销未勾选确认时提示且不生效，勾选确认后撤销未使用链接、注销应用会话、保留当前管理员与其他 admin 会话（含同样带应用登录态的其他 admin 会话只移除应用登录态）、未使用/已使用状态不被误改、给出成功条数反馈；管理命令同样保留带应用登录态的管理员会话；
-- 部署配置：`STATIC_ROOT` 等于 `BASE_DIR / "staticfiles"` 且 `.gitignore` 忽略 `staticfiles/`；在独立子进程中导入 settings，验证 `DJANGO_TRUST_PROXY_SSL` 默认关闭、仅精确值 `1` 启用（`0`/`true`/`yes`/空串/带空格均不启用）；`X-Forwarded-Proto: https` 默认不被信任（`request.is_secure()` 为 False），仅开启 `SECURE_PROXY_SSL_HEADER` 后才为 True；Nginx 终止 TLS 场景的 HTTPS 同源登录 POST 在未开启代理信任时被 CSRF 来源校验拒绝（403、token 不消费），开启后成功登录（302）——对应教程与 `deploy/` 的 `DJANGO_TRUST_PROXY_SSL=1`、`X-Forwarded-Proto` 与 `STATIC_ROOT` 配置；
+- 部署配置：`STATIC_ROOT` 等于 `BASE_DIR / "staticfiles"` 且 `.gitignore` 忽略 `staticfiles/`；在独立子进程中导入 settings，验证 `DJANGO_TRUST_PROXY_SSL` 默认关闭、仅精确值 `1` 启用（`0`/`true`/`yes`/空串/带空格均不启用）；`X-Forwarded-Proto: https` 默认不被信任（`request.is_secure()` 为 False），仅开启 `SECURE_PROXY_SSL_HEADER` 后才为 True；Django 直接运行时，HTTPS 同源登录 POST 在未开启代理信任时被 CSRF 来源校验拒绝（403、token 不消费），开启后成功登录（302）——这是测试层面的结论；实际推荐栈 Nginx→Gunicorn 中，Gunicorn 27 默认信任回环代理头，可能已把请求识别为 HTTPS，`DJANGO_TRUST_PROXY_SSL=1` 仍保留为显式防御。对应教程与 `deploy/` 的 `DJANGO_TRUST_PROXY_SSL=1`、`X-Forwarded-Proto` 与 `STATIC_ROOT` 配置；
 - 自动选号生成器与页面：五种方法正常/边界/负向；指定号码随机每注包含指定红球、蓝球固定/均衡、完整注去重、组合不足提示最多 M 注且无部分结果、上限 500；胆拖/复式组合数与金额、非法与超限；中六保四/保五对 N=7–15 逐个穷举所有 6 元开奖子集验证交集保底、红球结果确定性、蓝球标准展开不影响保底、超限提示；导航页签、无开奖数据可用、不触发官方同步、统计页旧模式与手动更新回归、空提交与非法方法、输入校验（越界、重复、非整数、红球数、复式未超单式、红球池超界等）；
 - 复制号码：按钮与隐藏复制文本仅在结果存在时渲染、无结果/出错时不渲染、按钮为 `type="button"` 且在表单之外；五种方法下复制文本与页面表格及实际结果（含随机蓝球、最后一注）逐行一致、格式与顺序正确、不含额外文字；脚本优先 Clipboard API 并在不可用时回退 `document.execCommand('copy')`，包含成功/失败反馈；
 - 界面回归（`lottery/tests/test_ui.py`）：统计/自动选号/登录确认/未登录说明/失效页共享 `base.html` 的 skip link、`<main id="main">` 地标与 `page--auth` 版式；无外部脚本/样式/字体（无 CDN、无 `@import`、无外链 URL）；页面提供 `filter-columns` / `auto-layout` 桌面布局钩子与 44px 触控令牌；`--color-border-control` 对白底/页底/sunken 底 ≥3:1，正文/次级/辅助文字、语义浅底深字、红蓝球徽标与焦点环均达到 WCAG 对比度要求。
@@ -324,10 +333,12 @@ manage.py
 requirements.txt          # Django==5.2.9、segno==1.6.6（二维码）
 requirements-production.txt # 生产依赖：-r requirements.txt + gunicorn==27.0.1（仅 Linux 生产）
 docs/云服务器部署与使用教程.md # 云服务器部署、验收、使用、运维与故障排查
-deploy/                   # 生产配置示例（均为占位域名/路径/用户，不含真实凭据）
-  ssq.service.example     # systemd 单元：ssq 用户、/srv/ssq-data-stats、127.0.0.1:8000
-  nginx-ssq.conf.example  # Nginx 站点：HTTPS 跳转、静态 alias、反向代理头、日志过滤
+deploy/                   # 生产配置（不含真实私钥/证书内容/密码；通用示例为占位值）
+  ssq.service.example     # systemd 单元模板：ssq 用户、/srv/ssq-data-stats、127.0.0.1:8000
+  nginx-ssq.conf.example  # Nginx 站点模板：HTTPS 跳转、静态 alias、反向代理头、80/443 日志过滤
   ssq.env.example         # 环境变量模板（DJANGO_SECRET_KEY 留空待填）
+  setup_ssq.sailtoeasy.cn.sh  # 实际服务器一键部署脚本（ssq.sailtoeasy.cn，可 --dry-run）
+  nginx-ssq.sailtoeasy.cn.conf # 实际服务器 Nginx 站点（实际域名/路径、证书稳定链接）
 ssq_project/              # Django 项目配置（settings/urls/wsgi/asgi；settings 含 STATIC_ROOT 与 DJANGO_TRUST_PROXY_SSL 开关）
 lottery/
   models.py               # Draw 模型（校验/约束）与 LoginToken 模型（只存 token 哈希）
@@ -365,7 +376,7 @@ scripts/fetch_ssq.py      # 已有的离线抓取脚本（只读参考）
 - **同步是同步请求**：单用户工具足够简单；同步失败不会阻塞页面展示（捕获 `SyncError` 后继续渲染本地数据）。网络很差时页面最多等待 15 秒。
 - **界面样式**：统计页、自动选号页与登录说明/确认/失效页共用 `lottery/templates/lottery/base.html` 中的内联样式与 `:root` 设计令牌（颜色/字阶/间距/圆角/阴影），不引入 Tailwind、UI 库、CDN、外部字体或构建步骤；红蓝球语义色、对比度、焦点环、空状态/错误/复制反馈、登录页大字号提示与响应式均在该文件统一维护，改样式只需改这一处。g-007 第二轮把控件边界对比度、44px 触控目标、桌面两栏布局与登录双栏版式一并落在该文件，详见下文「界面美化（第二轮，g-007）」。
 - **本地开发配置**：`DEBUG` 默认开启，SQLite 文件为根目录 `db.sqlite3`（已被 `.gitignore` 忽略）。可用环境变量 `DJANGO_DEBUG=0`、`DJANGO_SECRET_KEY`、`DJANGO_ALLOWED_HOSTS` 覆盖；本地 HTTP 开发可直接登录（cookie 不设 Secure），生产 `DJANGO_DEBUG=0` 时会话 cookie 自动 Secure，必须经 HTTPS 访问。登录相关额外环境变量见上文「访问登录」一节。
-- **生产部署适配（最小改动）**：`STATIC_ROOT = BASE_DIR / "staticfiles"` 为 `collectstatic` 提供输出目录（该目录已被 `.gitignore` 忽略），Nginx 通过 `alias` 提供 `/static/`；`DJANGO_TRUST_PROXY_SSL=1` 时才设置 `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`，默认关闭，避免直接暴露应用时被伪造的 `X-Forwarded-Proto` 绕过 HTTPS 判断。只有部署在会覆盖该头的可信 Nginx 后才应开启；该开关同时影响 CSRF 来源校验（未开启时 Nginx 终止 TLS 后的 HTTPS 同源 POST 会被 403）。业务逻辑、登录流程与既有默认行为未改动。
+- **生产部署适配（最小改动）**：`STATIC_ROOT = BASE_DIR / "staticfiles"` 为 `collectstatic` 提供输出目录（该目录已被 `.gitignore` 忽略），Nginx 通过 `alias` 提供 `/static/`；`DJANGO_TRUST_PROXY_SSL=1` 时才设置 `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`，默认关闭，避免直接暴露应用时被伪造的 `X-Forwarded-Proto` 绕过 HTTPS 判断。只有部署在会覆盖该头的可信 Nginx 后才应开启；该开关同时影响 CSRF 来源校验。需要精确理解：Gunicorn 27 默认信任来自回环地址（127.0.0.1）的 `X-Forwarded-Proto`，推荐栈端到端运行时即使不开该开关往往也能识别 HTTPS；本开关是 Django 侧显式防御层，在更换 WSGI 服务器、改变代理信任配置或直接运行 Django 时才成为关键。业务逻辑、登录流程与既有默认行为未改动。
 - **Django 管理后台**：`/admin/` 保留自身的用户/密码登录，与应用一次性链接登录相互独立；需要先 `python manage.py createsuperuser` 并设置强密码。除查看入库数据外，后台「登录链接」页面（`/admin/lottery/logintoken/`，页面标题「登录链接管理」）仅对超级管理员开放，让家人无需 SSH 即可生成一次性链接/二维码、撤销全部访问；普通 staff 与匿名用户会被正常拒绝或跳转 admin 登录。列表只读且只显示脱敏哈希；原始链接与二维码只在生成那次响应中出现，不落库、不写应用日志、不写入磁盘。`revoke_access` 命令与后台撤销都会注销应用登录态并保留 admin 会话。
 - **为什么后台生成链接仍只显示一次**：原始 token 只在生成时存在内存中，数据库仅保存 SHA-256 哈希；因此页面无法在之后还原旧链接明文或重建二维码，只能重新生成一条。生成响应把二维码以 PNG data URI 内嵌并把完整链接放在只读输入框里，同时设置 `Cache-Control: no-store` 与 `Referrer-Policy: same-origin`（admin 自带 `never_cache` 会追加 no-cache 等指令）。这里不用 `no-referrer`：页面含生成/撤销表单，Chromium/Edge 在带 `no-referrer` 的文档中提交表单会发送 `Origin: null`，被 Django CSRF 的 Origin 校验拒绝而返回 403；`same-origin` 只对同源请求发送 Referer（页面 URL 本身不含 token，表单目标也是本页），跨源请求不发送 Referer，`no-store` 仍禁止缓存。二维码在内存中生成，不保存文件，也不把 URL 写入日志。撤销时带 `_auth_user_id` 的会话只清除 `lottery_authenticated` 标记、保留 Django admin 登录，因此当前/其他管理后台会话不会被顺手登出。
 - **为什么后台基础 URL 不读请求 Host**：Host 头可被客户端伪造，也容易在反向代理后产生错误的内网地址；后台与命令共用 `configured_base_url()`，只认 `LOGIN_BASE_URL`/`PUBLIC_BASE_URL` 环境变量与 `settings.LOGIN_BASE_URL`，缺失或非法时直接提示且不创建 token。
